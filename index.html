@@ -306,7 +306,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
             if (i >= 78) perf = 0.75 + 0.04 * gauss(rand);       // last 12 days, ongoing
             break;
           case "possible_outage":
-            if (i >= 86) perf = 0.012 + 0.01 * rand();           // last 4 days near zero, ongoing
+            if (i >= 78) perf = 0.012 + 0.01 * rand();           // last 12 days near zero, ongoing
             break;
           case "missing_data":
             if (i >= 83 && i <= 86) { quality = "missing_actual"; }
@@ -839,7 +839,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
     const plan = {
       "MIA-01": "MOCK:healthy",
       "ORL-02": "MOCK:under:" + addDays(yesterday, -11),
-      "TPA-03": "MOCK:outage:" + addDays(yesterday, -3),
+      "TPA-03": "MOCK:outage:" + addDays(yesterday, -11),
       "JAX-04": "MOCK:gap:" + addDays(yesterday, -6) + ":4",
       "FLL-05": "MOCK:recovered:" + addDays(yesterday, -59) + ":9",
       "WPB-06": "MOCK:variable",
