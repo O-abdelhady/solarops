@@ -165,9 +165,8 @@ th:first-child, td:first-child, td.l { text-align: left; }
         <label class="f">Panel tilt (degrees)<input id="tilt" type="number" step="1" min="0" max="90" value="10"></label>
         <label class="f">Panels face
           <select id="face"><option value="0">South</option><option value="-45">South-east</option><option value="45">South-west</option><option value="-90">East</option><option value="90">West</option><option value="180">North</option></select></label>
-        <label class="f">Energy price per kWh (optional)<input id="price" type="number" step="0.001" min="0" placeholder="e.g. 2.1"></label>
-        <label class="f">Currency<select id="cur"><option>EGP</option><option>USD</option><option>AED</option><option>SAR</option></select></label>
-        <label class="f">Cost of one cleaning (optional)<input id="ccost" type="number" step="1" min="0" placeholder="e.g. 3000"></label>
+        <label class="f">Energy price, $ per kWh (optional)<input id="price" type="number" step="0.001" min="0" placeholder="e.g. 0.10"></label>
+        <label class="f">Cost of one cleaning, $ (optional)<input id="ccost" type="number" step="1" min="0" placeholder="e.g. 100"></label>
         <label class="f span2">Cleaning dates, if known (one per line or comma separated)<textarea id="cleanings" placeholder="2026-11-14"></textarea></label>
       </div>
       <details>
@@ -652,7 +651,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
   let sampleMode = false;
 
   try { const saved = JSON.parse(localStorage.getItem("solarops-sitecheck") || "null"); if (saved) Object.keys(saved).forEach((k) => { if ($(k)) { if ($(k).type === "checkbox") $(k).checked = saved[k]; else $(k).value = saved[k]; } }); } catch (e) {}
-  const FIELDS = ["name", "preset", "lat", "lon", "kwp", "ackw", "tilt", "face", "price", "cur", "ccost", "cleanings", "loss", "tc", "calib"];
+  const FIELDS = ["name", "preset", "lat", "lon", "kwp", "ackw", "tilt", "face", "price", "ccost", "cleanings", "loss", "tc", "calib"];
   function saveForm() { try { const o = {}; FIELDS.forEach((k) => { o[k] = $(k).type === "checkbox" ? $(k).checked : $(k).value; }); localStorage.setItem("solarops-sitecheck", JSON.stringify(o)); } catch (e) {} }
   if (!$("preset").value && $("lat").value === "29.97" && $("lon").value === "32.55") $("preset").value = "29.97,32.55";
   $("preset").addEventListener("change", () => { const v = $("preset").value; if (v) { const [a, b] = v.split(","); $("lat").value = a; $("lon").value = b; } });
@@ -702,7 +701,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
   function siteFromForm() {
     const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
     const site = { name: $("name").value.trim() || "This site", lat: num("lat"), lon: num("lon"), kwp: num("kwp"), acKw: num("ackw") || null, tilt: num("tilt") ?? 10, azimuth: +$("face").value,
-      price: num("price") || 0, currency: $("cur").value, cleaningCost: num("ccost") || 0,
+      price: num("price") || 0, cleaningCost: num("ccost") || 0,
       cleanings: ($("cleanings").value.match(/[^\s,;]+/g) || []).map((d) => S.parseDateCell(d, $("dorder").value)).filter(Boolean) };
     if (site.lat == null || site.lon == null || Math.abs(site.lat) > 90 || Math.abs(site.lon) > 180) throw new Error("Enter a valid latitude and longitude.");
     if (!site.kwp || site.kwp <= 0) throw new Error("Enter the system size in kWp.");
@@ -740,7 +739,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
       if (sample) {
         const w2 = {}; Object.keys(weather).filter((d) => d >= start && d <= end).forEach((d) => { w2[d] = weather[d]; });
         const smp = S.sampleActuals(w2, site, 7); records = smp.records; truth = smp.truth;
-        site.cleanings = truth.cleanings.slice(); if (!site.price) { site.price = 2.1; site.currency = "EGP"; } site.cleaningCost = site.cleaningCost || 3000;
+        site.cleanings = truth.cleanings.slice(); if (!site.price) site.price = 0.1; site.cleaningCost = site.cleaningCost || 100;
       }
       const R = S.analyze(records, weather, site, opts());
       sampleMode = sample;
@@ -753,12 +752,12 @@ th:first-child, td:first-child, td.l { text-align: left; }
 
   // ---------- render
   const fmtK = (v) => Math.round(v).toLocaleString("en-US");
-  const money = (v, site) => site.price ? `${Math.round(v).toLocaleString("en-US")} ${site.currency}` : null;
+  const money = (v, site) => site.price ? (Math.abs(v) < 10 ? "$" + v.toFixed(2) : "$" + Math.round(v).toLocaleString("en-US")) : null;
   const SEV = ["Info", "Watch", "Fix soon", "Fix now"];
   function render(R, site, truth) {
     $("results").hidden = false; R.site = site;
     renderVerdict(R, site);
-    $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: dust building up about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: 2.1 EGP/kWh, 3,000 EGP per cleaning. Upload a real export to check an actual site.</div>` : "";
+    $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: dust building up about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: $0.10 per kWh, $100 per cleaning. Upload a real export to check an actual site.</div>` : "";
     const judgedPct = Math.round(R.judgedDays / R.days.length * 100);
     const lostV = money(R.totalLost * site.price, site);
     const health = R.days.filter((x) => x.judged).slice(-7).map((x) => x.pi);
