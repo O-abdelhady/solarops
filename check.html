@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SolarOps Site Check</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+:root {
+  --bg: #f4f6f5; --panel: #ffffff; --ink: #14201b; --ink-2: #48554f; --ink-3: #6e7a74; --line: #dce3df;
+  --accent: #1f5f3f; --accent-ink: #ffffff; --accent-soft: #e3efe8;
+  --actual: #2a78d6; --expected: #868d95; --gap: rgba(208, 59, 59, 0.16); --clean: #1f8a5a;
+  --crit: #c93636; --crit-soft: #fbe8e8; --warn: #a86f00; --warn-soft: #fcf1d8; --info: #48554f; --info-soft: #eef1ef; --good: #12804a; --good-soft: #e3f3ea;
+  --f-display: "Barlow Semi Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #101513; --panel: #171e1b; --ink: #edf2ef; --ink-2: #b4c0ba; --ink-3: #8a9690; --line: #2a3430;
+  --accent: #5fbf8f; --accent-ink: #0e1a14; --accent-soft: #183026;
+  --actual: #4a94ec; --expected: #9aa2aa; --gap: rgba(230, 103, 103, 0.2); --clean: #5fbf8f;
+  --crit: #ec6b6b; --crit-soft: #3a1c1c; --warn: #eeb23d; --warn-soft: #3a2e12; --info: #b4c0ba; --info-soft: #222b27; --good: #5fbf8f; --good-soft: #17301f;
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #101513; --panel: #171e1b; --ink: #edf2ef; --ink-2: #b4c0ba; --ink-3: #8a9690; --line: #2a3430;
+  --accent: #5fbf8f; --accent-ink: #0e1a14; --accent-soft: #183026;
+  --actual: #4a94ec; --expected: #9aa2aa; --gap: rgba(230, 103, 103, 0.2); --clean: #5fbf8f;
+  --crit: #ec6b6b; --crit-soft: #3a1c1c; --warn: #eeb23d; --warn-soft: #3a2e12; --info: #b4c0ba; --info-soft: #222b27; --good: #5fbf8f; --good-soft: #17301f;
+  color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+.results { display: grid; gap: 24px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--f-body); }
+.wrap { max-width: 1100px; margin: 0 auto; padding-block: 28px 64px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 24px; }
+h1, h2, h3 { font-family: var(--f-display); margin: 0; text-wrap: balance; }
+h1 { font-size: clamp(1.7rem, 4vw, 2.3rem); line-height: 1.08; }
+h2 { font-size: 1.3rem; }
+h3 { font-size: 1.12rem; }
+p { margin: 0; }
+.eyebrow { font: 500 0.72rem var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); }
+.muted { color: var(--ink-2); } .small { font-size: 0.85rem; } .mono { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+header { display: grid; gap: 8px; max-width: 75ch; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 18px; display: grid; gap: 14px; min-width: 0; }
+.steps { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+label.f { display: grid; gap: 4px; font-size: 0.82rem; color: var(--ink-2); min-width: 0; }
+input, select, textarea { font: inherit; font-size: 0.92rem; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; width: 100%; min-width: 0; }
+textarea { resize: vertical; min-height: 60px; font-family: var(--f-mono); font-size: 0.82rem; }
+input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.span2 { grid-column: span 2; }
+.btn { font: 600 0.92rem var(--f-body); border-radius: 8px; padding: 10px 16px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn:disabled { opacity: 0.55; cursor: default; }
+.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.drop { border: 1.5px dashed var(--ink-3); border-radius: 10px; padding: 18px; text-align: center; display: grid; gap: 6px; cursor: pointer; }
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.fileinfo { font-size: 0.85rem; color: var(--ink-2); }
+details summary { cursor: pointer; font-size: 0.88rem; color: var(--ink-2); }
+.status { font-size: 0.9rem; padding: 10px 12px; border-radius: 8px; background: var(--info-soft); color: var(--info); }
+.status.err { background: var(--crit-soft); color: var(--crit); }
+.summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
+.stat { padding: 14px 16px; display: grid; gap: 2px; border-left: 1px solid var(--line); min-width: 0; }
+.stat:first-child { border-left: 0; }
+.stat .val { font: 500 1.45rem var(--f-mono); font-variant-numeric: tabular-nums; }
+.stat .val.loss { color: var(--crit); }
+.stat .sub { font-size: 0.78rem; color: var(--ink-3); }
+.findings { display: grid; gap: 10px; }
+.finding { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.finding .body { display: grid; gap: 6px; min-width: 0; }
+.finding .t { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.finding .do { font-size: 0.9rem; } .finding .do b { font-weight: 600; }
+.finding .money { text-align: right; display: grid; gap: 2px; align-content: start; min-width: 120px; }
+.finding .money .big { font: 500 1.15rem var(--f-mono); color: var(--crit); }
+.finding .money .s { font: 0.76rem var(--f-mono); color: var(--ink-3); }
+.pill { display: inline-flex; gap: 5px; align-items: center; font-size: 0.72rem; font-weight: 600; padding: 2px 9px; border-radius: 999px; background: var(--s-soft); color: var(--s); white-space: nowrap; }
+.s3 { --s: var(--crit); --s-soft: var(--crit-soft); } .s2 { --s: var(--warn); --s-soft: var(--warn-soft); } .s1 { --s: var(--info); --s-soft: var(--info-soft); } .s0 { --s: var(--good); --s-soft: var(--good-soft); }
+.chart { position: relative; width: 100%; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; box-shadow: 0 4px 14px rgba(0,0,0,0.14); white-space: nowrap; z-index: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.8rem; color: var(--ink-2); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.sw { width: 18px; height: 0; border-top: 2px solid; display: inline-block; } .sw.d { border-top-style: dashed; } .sw.box { height: 10px; border: 0; }
+.table-wrap { overflow-x: auto; max-height: 420px; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.85rem; }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--panel); font: 500 0.7rem var(--f-mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); }
+th:first-child, td:first-child, td.l { text-align: left; }
+.foot { font-size: 0.8rem; color: var(--ink-3); display: grid; gap: 6px; max-width: 95ch; }
+.foot a { color: var(--ink-2); }
+.sample-note { font-size: 0.85rem; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--warn); color: var(--ink-2); }
+@media (max-width: 860px) { .steps { grid-template-columns: minmax(0, 1fr); } .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat:nth-child(3) { border-left: 0; } .stat:nth-child(n+3) { border-top: 1px solid var(--line); } }
+@media (max-width: 520px) { .finding { grid-template-columns: minmax(0, 1fr); } .finding .money { text-align: left; } .span2 { grid-column: auto; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="eyebrow">SolarOps · Site check</span>
+    <h1>Is this site losing output, or was it just the weather?</h1>
+    <p class="muted">Upload a site's daily production export. SolarOps works out what the site should have produced each day from that day's real sunlight and temperature at its location, then shows outages, sudden drops, dust build-up and cleanings that didn't fully work.</p>
+  </header>
+
+  <div class="steps">
+    <section class="panel" aria-labelledby="s1">
+      <h2 id="s1">1. The site</h2>
+      <div class="grid">
+        <label class="f span2">Site name<input id="name" value="" placeholder="e.g. Knauf Suez rooftop"></label>
+        <label class="f span2">Location
+          <select id="preset">
+            <option value="">Custom (enter coordinates)</option>
+            <option value="29.97,32.55">Suez, Egypt</option>
+            <option value="30.04,31.24">Cairo, Egypt</option>
+            <option value="29.94,30.91">6th of October, Egypt</option>
+            <option value="30.29,31.74">10th of Ramadan, Egypt</option>
+            <option value="31.20,29.92">Alexandria, Egypt</option>
+            <option value="27.26,33.81">Hurghada, Egypt</option>
+            <option value="24.45,32.74">Benban, Aswan, Egypt</option>
+            <option value="25.20,55.27">Dubai, UAE</option>
+            <option value="24.45,54.38">Abu Dhabi, UAE</option>
+            <option value="24.71,46.68">Riyadh, Saudi Arabia</option>
+            <option value="25.76,-80.19">Miami, Florida</option>
+            <option value="27.95,-82.46">Tampa, Florida</option>
+          </select></label>
+        <label class="f">Latitude<input id="lat" type="number" step="0.0001" value="29.97"></label>
+        <label class="f">Longitude<input id="lon" type="number" step="0.0001" value="32.55"></label>
+        <label class="f">System size (kWp DC)<input id="kwp" type="number" step="0.1" min="1" value="400"></label>
+        <label class="f">Inverter AC limit (kW, optional)<input id="ackw" type="number" step="0.1" min="0" placeholder="leave blank"></label>
+        <label class="f">Panel tilt (degrees)<input id="tilt" type="number" step="1" min="0" max="90" value="10"></label>
+        <label class="f">Panels face
+          <select id="face"><option value="0">South</option><option value="-45">South-east</option><option value="45">South-west</option><option value="-90">East</option><option value="90">West</option><option value="180">North</option></select></label>
+        <label class="f">Energy price per kWh (optional)<input id="price" type="number" step="0.001" min="0" placeholder="e.g. 2.1"></label>
+        <label class="f">Currency<select id="cur"><option>EGP</option><option>USD</option><option>AED</option><option>SAR</option></select></label>
+        <label class="f">Cost of one cleaning (optional)<input id="ccost" type="number" step="1" min="0" placeholder="e.g. 3000"></label>
+        <label class="f span2">Cleaning dates, if known (one per line or comma separated)<textarea id="cleanings" placeholder="2026-11-14"></textarea></label>
+      </div>
+      <details>
+        <summary>Advanced model settings</summary>
+        <div class="grid" style="margin-top:10px">
+          <label class="f">System losses (%)<input id="loss" type="number" step="0.5" min="0" max="40" value="14"></label>
+          <label class="f">Temperature coefficient (%/°C)<input id="tc" type="number" step="0.01" value="-0.35"></label>
+          <label class="f span2"><span><input id="calib" type="checkbox" checked style="width:auto;margin-right:6px">Calibrate to this site's best days</span><span class="small">Sets "100%" to how the site performs on its cleanest, healthiest days, so unknown losses or a slightly wrong size don't distort the results.</span></label>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel" aria-labelledby="s2">
+      <h2 id="s2">2. Daily production</h2>
+      <label class="drop" id="drop" for="file">
+        <strong>Drop a file here or click to choose</strong>
+        <span class="small muted">CSV or Excel export from Huawei FusionSolar, Solis, SolarEdge, SMA or any portal. One row per day (or per hour, it gets added up).</span>
+        <input id="file" type="file" accept=".csv,.txt,.xlsx,.xls" hidden>
+      </label>
+      <div id="fileinfo" class="fileinfo"></div>
+      <div id="colpick" class="grid" hidden>
+        <label class="f">Date column<select id="dcol"></select></label>
+        <label class="f">Energy column<select id="ecol"></select></label>
+        <label class="f">Date order<select id="dorder"><option value="dmy">Day/Month/Year</option><option value="mdy">Month/Day/Year</option></select></label>
+      </div>
+      <div class="row">
+        <button class="btn primary" id="run" disabled>Check this site</button>
+        <button class="btn" id="sample">Try with sample data</button>
+      </div>
+      <p class="small muted">Your file stays in your browser and is never uploaded. Only the site's coordinates, tilt and dates are sent to Open-Meteo to get the weather.</p>
+      <div id="status" class="status" hidden></div>
+    </section>
+  </div>
+
+  <div id="results" class="results" hidden>
+    <div id="samplebanner"></div>
+    <div class="summary" id="summary"></div>
+    <section style="display:grid;gap:12px">
+      <div class="row" style="justify-content:space-between"><h2>What to look at</h2><span class="eyebrow">Most urgent first</span></div>
+      <div class="findings" id="findings"></div>
+    </section>
+    <section class="panel">
+      <div class="row" style="justify-content:space-between"><h2>Daily energy</h2><span class="eyebrow">kWh per day</span></div>
+      <div class="chart" id="c1"></div>
+      <div class="legend"><span><i class="sw" style="color:var(--actual)"></i>Actual</span><span><i class="sw d" style="color:var(--expected)"></i>Expected from that day's weather</span><span><i class="sw box" style="background:var(--gap)"></i>Lost energy</span><span><i class="sw" style="color:var(--clean);border-top-width:0;border-left:2px solid var(--clean);width:0;height:12px"></i>Cleaning</span></div>
+    </section>
+    <section class="panel">
+      <div class="row" style="justify-content:space-between"><h2>Performance vs weather</h2><span class="eyebrow">Actual ÷ expected</span></div>
+      <p class="small muted" style="max-width:75ch">Weather is already taken out here, so a cloudy day stays near 100%. Dust shows as a slow slide down, a cleaning as a jump back up, and an equipment fault as a sudden step down.</p>
+      <div class="chart" id="c2"></div>
+      <div class="legend"><span><i class="sw" style="color:var(--actual)"></i>Performance</span><span><i class="sw" style="color:var(--warn)"></i>Dust trend between cleanings</span><span><i class="sw box" style="background:var(--info-soft);outline:1px solid var(--line)"></i>Too cloudy to judge</span></div>
+    </section>
+    <details class="panel">
+      <summary>Day-by-day table</summary>
+      <div class="table-wrap" style="margin-top:10px"><table><thead><tr><th>Date</th><th>Sun on panels (kWh/m²)</th><th>Expected kWh</th><th>Actual kWh</th><th>Performance</th><th>Lost kWh</th><th>Note</th></tr></thead><tbody id="tbody"></tbody></table></div>
+    </details>
+  </div>
+
+  <div class="foot">
+    <span><b>How it works:</b> for every hour, Open-Meteo gives the sunlight falling on panels at this tilt and direction, plus air temperature. SolarOps turns that into expected output (hotter panels produce less), adds up each day, and compares it with what the site actually produced. Days too cloudy to judge are shown but not used for diagnosis.</span>
+    <span><b>Limits:</b> weather comes from a weather model, not an on-site sensor, so single days can be off by several percent. Patterns over several days are reliable; one bad day alone is not a diagnosis. Findings point to likely causes and still need a check on site.</span>
+    <span>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0). Prototype by SolarOps. <a href="./">Open the SolarOps dashboard</a></span>
+  </div>
+</div>
+
+<script>
+/* SolarOps Site Check engine: weather-based expected output and daily diagnostics.
+   Pure JS. Browser: window.SiteCheck. Node: module.exports. */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.SiteCheck = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  const DEFAULTS = {
+    systemLoss: 0.14,        // inverter, wiring, mismatch, availability (temperature handled separately)
+    tempCoeff: -0.0035,      // power change per degree C above 25
+    heatRise: 0.03,          // cell temperature rise per W/m2 (roof mounted modules)
+    minYield: 1.0,           // kWh per kWp: days with less expected energy are "too cloudy to judge"
+    outageMax: 0.10,         // performance index at or below this on a judged day = outage
+    dropMin: 0.10,           // sudden drop of at least 10 points
+    cleanJump: 0.03,         // jump of at least 3 points = a cleaning (or rain)
+    cleanShortfall: 0.04,    // post-cleaning level this far below clean reference = cleaning incomplete
+    calibrate: true,
+  };
+
+  // ---------- helpers
+  const median = (a) => { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const quantile = (a, q) => { if (!a.length) return NaN; const s = a.slice().sort((x, y) => x - y); const i = (s.length - 1) * q; const lo = Math.floor(i), hi = Math.ceil(i); return s[lo] + (s[hi] - s[lo]) * (i - lo); };
+  const r1 = (x) => Math.round(x * 10) / 10;
+  function addDays(iso, n) { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+  function daysBetween(a, b) { return Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 864e5); }
+  function linfit(xs, ys) {
+    const n = xs.length; if (n < 2) return null;
+    const mx = xs.reduce((s, v) => s + v, 0) / n, my = ys.reduce((s, v) => s + v, 0) / n;
+    let sxx = 0, sxy = 0; for (let i = 0; i < n; i++) { sxx += (xs[i] - mx) ** 2; sxy += (xs[i] - mx) * (ys[i] - my); }
+    if (sxx === 0) return null; const slope = sxy / sxx; return { slope, intercept: my - slope * mx };
+  }
+
+  // ---------- weather -> expected
+  /** hourly: {time:[ "YYYY-MM-DDTHH:MM" ], gti:[W/m2 preceding-hour mean], temp:[C]} (local time). Returns {date: {poa kWh/m2, expected kWh}} */
+  function expectedFromWeather(hourly, site, opts) {
+    const o = Object.assign({}, DEFAULTS, opts || {});
+    const out = {};
+    for (let i = 0; i < hourly.time.length; i++) {
+      const g = hourly.gti[i], t = hourly.temp[i];
+      // preceding-hour mean: the 00:00 value belongs to the previous day
+      const stamp = hourly.time[i]; let date = stamp.slice(0, 10);
+      if (stamp.slice(11, 13) === "00") date = addDays(date, -1);
+      if (!out[date]) out[date] = { poa: 0, dc: 0, hours: 0, missing: 0 };
+      const d = out[date];
+      if (g == null || !Number.isFinite(g)) { d.missing++; continue; }
+      d.hours++;
+      const tc = (t == null ? 25 : t) + o.heatRise * g;
+      let p = site.kwp * (g / 1000) * (1 + o.tempCoeff * (tc - 25));
+      if (site.acKw) p = Math.min(p, site.acKw);
+      d.poa += g / 1000; d.dc += Math.max(0, p);
+    }
+    const res = {};
+    Object.keys(out).forEach((date) => {
+      const d = out[date];
+      if (d.hours < 20) return; // incomplete weather day
+      res[date] = { poa: d.poa, expected: d.dc * (1 - o.systemLoss) };
+    });
+    return res;
+  }
+
+  // ---------- analysis
+  /** records: [{date, actual}] ; weather: output of expectedFromWeather ; site {kwp, price, cleaningCost, cleanings:[dates]} */
+  function analyze(records, weather, site, opts) {
+    const o = Object.assign({}, DEFAULTS, opts || {});
+    const byDate = new Map(); records.forEach((r) => byDate.set(r.date, r.actual));
+    const dates = records.map((r) => r.date).sort();
+    if (!dates.length) throw new Error("No production rows found.");
+    const start = dates[0], end = dates[dates.length - 1];
+    const days = [];
+    for (let d = start; d <= end; d = addDays(d, 1)) {
+      const w = weather[d];
+      const actual = byDate.has(d) ? byDate.get(d) : null;
+      const expectedRaw = w ? w.expected : null;
+      days.push({ date: d, actual, expectedRaw, poa: w ? w.poa : null });
+    }
+    const judged = (x) => x.actual != null && x.expectedRaw != null && x.expectedRaw >= o.minYield * site.kwp;
+    // calibration: the site's "clean and healthy" level = 90th percentile of raw ratio on judged, non-outage days
+    const rawRatios = days.filter(judged).map((x) => x.actual / x.expectedRaw).filter((v) => v > o.outageMax);
+    const p90 = quantile(rawRatios, 0.9);
+    const scale = o.calibrate && Number.isFinite(p90) && p90 > 0 ? p90 : 1;
+    days.forEach((x) => {
+      x.expected = x.expectedRaw == null ? null : r1(x.expectedRaw * scale);
+      x.judged = judged(x);
+      x.pi = x.judged ? x.actual / x.expected : null;
+      x.cloudy = x.expectedRaw != null && x.expectedRaw < o.minYield * site.kwp;
+      x.missing = x.actual == null;
+      x.noWeather = x.expectedRaw == null;
+    });
+    const J = days.map((x, i) => ({ i, x })).filter((e) => e.x.judged);
+    const piAt = (k) => J[k].x.pi;
+
+    // 1) outages
+    const outages = []; let cur = null;
+    days.forEach((x, i) => {
+      const isOut = x.judged && x.pi <= o.outageMax;
+      if (isOut) { if (cur && cur.endIdx === i - 1) { cur.endIdx = i; cur.end = x.date; } else { cur = { type: "outage", start: x.date, end: x.date, startIdx: i, endIdx: i }; outages.push(cur); } }
+    });
+    days.forEach((x) => { x.outage = x.judged && x.pi <= o.outageMax; });
+
+    // 2) cleanings: user-entered, plus detected upward jumps
+    const NJ = J.filter((e) => !e.x.outage);
+    const cleanings = [];
+    const userClean = (site.cleanings || []).filter((d) => d >= start && d <= end).sort();
+    userClean.forEach((d) => cleanings.push({ date: d, source: "entered" }));
+    for (let k = 5; k < NJ.length - 2; k++) {
+      const before = median(NJ.slice(k - 5, k).map((e) => e.x.pi));
+      const after = median(NJ.slice(k, k + 3).map((e) => e.x.pi));
+      const prevDay = NJ[k - 1].x.pi;
+      if (after - before >= o.cleanJump && NJ[k].x.pi - prevDay >= o.cleanJump && after > before) {
+        const d = NJ[k].x.date;
+        const near = cleanings.some((c) => Math.abs(daysBetween(c.date, d)) <= 3);
+        if (!near) cleanings.push({ date: d, source: "detected" });
+        k += 3;
+      }
+    }
+    cleanings.sort((a, b) => (a.date < b.date ? -1 : 1));
+
+    // 3) sudden drops (non-outage): step down that persists
+    const drops = [];
+    for (let k = 7; k < NJ.length - 2; k++) {
+      const beforeArr = NJ.slice(Math.max(0, k - 10), k).map((e) => e.x.pi);
+      const before = median(beforeArr);
+      const next3 = NJ.slice(k, k + 3).map((e) => e.x.pi);
+      if (next3.length < 3) break;
+      const gapDays = daysBetween(NJ[k - 1].x.date, NJ[k].x.date);
+      if (before - median(next3) >= o.dropMin && next3.every((v) => v < before - 0.07) && gapDays <= 4) {
+        // find recovery: 2 judged days back within 3 points of before
+        let endK = NJ.length - 1, recovered = false;
+        for (let m = k + 3; m < NJ.length - 1; m++) {
+          if (NJ[m].x.pi >= before - 0.03 && NJ[m + 1].x.pi >= before - 0.03) { endK = m - 1; recovered = true; break; }
+        }
+        const seg = NJ.slice(k, endK + 1);
+        drops.push({ type: "drop", start: NJ[k].x.date, end: NJ[endK].x.date, recovered, before, level: median(seg.map((e) => e.x.pi)), size: before - median(seg.map((e) => e.x.pi)) });
+        k = endK + 1;
+      }
+    }
+
+    // mark days inside drops so soiling fits ignore them
+    const inDrop = (d) => drops.some((e) => d >= e.start && d <= e.end);
+
+    // 4) soiling segments between cleanings
+    const bounds = [start].concat(cleanings.map((c) => c.date)).concat([addDays(end, 1)]);
+    const segments = [];
+    for (let s = 0; s < bounds.length - 1; s++) {
+      const pts = NJ.filter((e) => e.x.date >= bounds[s] && e.x.date < bounds[s + 1] && !inDrop(e.x.date));
+      if (pts.length < 10) continue;
+      const xs = pts.map((e) => daysBetween(start, e.x.date)), ys = pts.map((e) => e.x.pi);
+      const f = linfit(xs, ys); if (!f) continue;
+      segments.push({ from: pts[0].x.date, to: pts[pts.length - 1].x.date, slope: f.slope, intercept: f.intercept, n: pts.length,
+        startLevel: f.intercept + f.slope * xs[0], endLevel: f.intercept + f.slope * xs[xs.length - 1] });
+    }
+    const soilingSegs = segments.filter((g) => g.slope < -0.0005);
+    const rate = soilingSegs.length ? median(soilingSegs.map((g) => -g.slope)) : 0; // fraction per day
+    const lastSeg = segments[segments.length - 1] || null;
+    const currentLevel = lastSeg ? lastSeg.endLevel : null;
+
+    // 5) cleaning effectiveness: level 3 judged days after cleaning vs clean reference (1.0 after calibration)
+    const ref = o.calibrate ? 1 : quantile(NJ.map((e) => e.x.pi), 0.9);
+    cleanings.forEach((c) => {
+      const after = NJ.filter((e) => e.x.date >= c.date).slice(0, 3).map((e) => e.x.pi);
+      const before = NJ.filter((e) => e.x.date < c.date).slice(-3).map((e) => e.x.pi);
+      c.after = after.length ? median(after) : null;
+      c.before = before.length ? median(before) : null;
+      c.gain = c.after != null && c.before != null ? c.after - c.before : null;
+      c.shortfall = c.after != null ? ref - c.after : null;
+      c.incomplete = c.shortfall != null && c.shortfall >= o.cleanShortfall;
+    });
+
+    // 6) weather-explained low days: actual well below typical, but PI normal
+    const actuals = days.filter((x) => x.actual != null).map((x) => x.actual);
+    const typical = median(actuals);
+    const weatherLow = days.filter((x) => x.actual != null && x.actual < typical * 0.7 && x.expected != null && (x.cloudy || (x.pi != null && x.pi >= ref - 0.06)));
+
+    // losses
+    const price = Number(site.price) || 0;
+    const lostOf = (x) => (x.judged ? Math.max(0, ref * x.expected - x.actual) : 0);
+    days.forEach((x) => { x.lost = lostOf(x); });
+    const sumLost = (from, to) => days.filter((x) => x.date >= from && x.date <= to).reduce((s, x) => s + x.lost, 0);
+    outages.forEach((e) => { e.lostKwh = sumLost(e.start, e.end); e.days = daysBetween(e.start, e.end) + 1; e.ongoing = e.end === lastJudgedDate(); });
+    drops.forEach((e) => { e.lostKwh = sumLost(e.start, e.end); e.days = daysBetween(e.start, e.end) + 1; e.ongoing = !e.recovered; });
+    function lastJudgedDate() { return J.length ? J[J.length - 1].x.date : end; }
+    const totalLost = days.reduce((s, x) => s + x.lost, 0);
+    const judgedDays = J.length;
+    const avgExpected = median(days.filter((x) => x.expected != null).map((x) => x.expected));
+
+    // cleaning recommendation: T* = sqrt(2C / (E r)), E = clean daily kWh value
+    let rec = null;
+    if (rate > 0 && avgExpected > 0) {
+      // dust since the last cleaning (separate from any shortfall the cleaning itself left behind)
+      const afterCleaning = lastSeg && cleanings.some((c) => Math.abs(daysBetween(c.date, lastSeg.from)) <= 3);
+      const dustPct = lastSeg ? Math.max(0, (afterCleaning ? lastSeg.startLevel : ref) - lastSeg.endLevel) : null;
+      const lossPerDayNow = dustPct != null ? dustPct * avgExpected : null;
+      rec = { ratePctPerDay: rate * 100, currentLossPct: dustPct != null ? dustPct * 100 : null, lossKwhPerDayNow: lossPerDayNow };
+      const C = Number(site.cleaningCost) || 0;
+      if (C > 0 && price > 0) rec.intervalDays = Math.round(Math.sqrt((2 * C) / (avgExpected * price * rate)));
+    }
+
+    return { start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
+      missingDays: days.filter((x) => x.missing).length, noWeatherDays: days.filter((x) => x.noWeather).length, avgExpected, price,
+      findings: buildFindings() };
+
+    function buildFindings() {
+      const f = [];
+      const money = (kwh) => (price ? kwh * price : null);
+      outages.forEach((e) => f.push({ sev: e.ongoing ? 3 : 2, kind: "outage", title: "Possible outage", when: e.start, end: e.end, ongoing: e.ongoing,
+        text: `Output was ${e.days === 1 ? "near zero on" : `near zero for ${e.days} days from`} ${e.start}${e.days > 1 ? ` to ${e.end}` : ""} while the weather was good enough to produce.`,
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: "Check inverter alarms and AC breakers first. If the inverter is fine, check the meter and communications link." }));
+      drops.forEach((e) => f.push({ sev: e.ongoing ? 3 : 1, kind: "drop", title: e.ongoing ? "Sudden drop, still not recovered" : "Sudden drop (recovered)", when: e.start, end: e.end, ongoing: e.ongoing,
+        text: `Performance fell from ${Math.round(e.before * 100)}% to ${Math.round(e.level * 100)}% of normal on ${e.start}${e.ongoing ? " and has not come back" : `, back to normal after ${e.end}`}. A sudden step like this points to equipment (a string, fuse, or inverter MPPT), not dust.`,
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: e.ongoing ? "Compare strings or inverters on the site to find which one dropped, then inspect fuses, connectors and modules on it." : "Recovered. Note the cause in the maintenance log." }));
+      cleanings.forEach((c, ci) => {
+        if (!c.incomplete) return;
+        const next = cleanings.slice(ci + 1).find((n) => n.after != null);
+        const what = c.source === "entered" ? "cleaning" : "jump in output (likely cleaning or rain)";
+        if (next && !next.incomplete) {
+          const lostKwh = days.filter((x) => x.date >= c.date && x.date < next.date && x.judged).reduce((s, x) => s + Math.min(x.lost, c.shortfall * x.expected), 0);
+          f.push({ sev: 1, kind: "cleaning", title: "Past cleaning did not fully recover output", when: c.date, end: next.date,
+            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. The next cleaning on ${next.date} fixed it.`,
+            lostKwh, lost: money(lostKwh), action: "Resolved. Worth asking what was different about that cleaning (method, water, time of day)." });
+        } else {
+          f.push({ sev: 2, kind: "cleaning", title: "Last cleaning did not fully recover output", when: c.date, ongoing: true,
+            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. About ${Math.round(c.shortfall * 100)}% is still missing.`,
+            lostKwh: c.shortfall * avgExpected, lostPerDay: true, lost: money(c.shortfall * avgExpected), action: "Inspect panel edges and the glass surface for leftover dust or residue. Check the cleaning method (water, timing, edges)." });
+        }
+      });
+      if (rec && rec.ratePctPerDay >= 0.05 && (rec.currentLossPct || 0) >= 2) f.push({ sev: rec.currentLossPct >= 5 ? 2 : 1, kind: "soiling", title: "Dust building up", when: lastSeg ? lastSeg.from : start,
+        text: `Output is falling about ${rec.ratePctPerDay.toFixed(2)}% per day between cleanings${rec.currentLossPct != null ? `, and dust has cost about ${rec.currentLossPct.toFixed(1)}% of output since the last cleaning` : ""}.${rec.intervalDays ? ` At your cleaning cost and energy price, the best interval is about every ${rec.intervalDays} days.` : ""}`,
+        lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Schedule a cleaning." : "No cleaning needed yet. Keep watching the trend." });
+      if (weatherLow.length) f.push({ sev: 0, kind: "weather", title: `${weatherLow.length} low days were just weather`, when: start,
+        text: `${weatherLow.length} days produced well below normal, but the weather explains it. These are days a monthly comparison might have flagged or brushed off.`, action: "No action needed." });
+      f.sort((a, b) => b.sev - a.sev || (b.lostKwh || 0) - (a.lostKwh || 0));
+      return f;
+    }
+  }
+
+  // ---------- CSV / sheet parsing
+  function parseDateCell(v, order) {
+    if (v == null || v === "") return null;
+    if (typeof v === "number" && v > 20000 && v < 80000) { // Excel serial
+      const d = new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5); return d.toISOString().slice(0, 10);
+    }
+    const s = String(v).trim();
+    let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (m) return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
+    m = s.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+    if (m) {
+      let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000;
+      let day, mon;
+      if (a > 12) { day = a; mon = b; } else if (b > 12) { mon = a; day = b; } else if (order === "mdy") { mon = a; day = b; } else { day = a; mon = b; }
+      if (mon < 1 || mon > 12 || day < 1 || day > 31) return null;
+      return `${y}-${String(mon).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+    }
+    const t = Date.parse(s); if (!isNaN(t)) return new Date(t).toISOString().slice(0, 10);
+    return null;
+  }
+  function parseNum(v) {
+    if (v == null || v === "") return null; if (typeof v === "number") return v;
+    const s = String(v).replace(/[\s,](?=\d{3}\b)/g, "").replace(/,/g, ".").replace(/[^0-9.\-eE]/g, "");
+    if (s === "" || s === "-" ) return null; const n = Number(s); return Number.isFinite(n) ? n : null;
+  }
+  function splitCSV(text) {
+    const first = text.split(/\r?\n/).find((l) => l.trim()) || "";
+    const delim = [",", ";", "\t"].map((d) => [d, first.split(d).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") { if (ch === "\r" && text[i + 1] === "\n") i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+      else cell += ch;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows.filter((r) => r.some((c) => String(c).trim() !== ""));
+  }
+  /** rows: array of arrays. Finds header row and guesses columns. */
+  function guessColumns(rows) {
+    let hi = 0, best = -1;
+    for (let i = 0; i < Math.min(rows.length, 25); i++) {
+      const textCells = rows[i].filter((c) => typeof c === "string" && /[a-zA-Z\u0600-\u06FF]/.test(c)).length;
+      if (textCells > best && rows[i].length >= 2) { best = textCells; hi = i; }
+    }
+    const header = rows[hi].map((c) => String(c == null ? "" : c).trim());
+    const body = rows.slice(hi + 1);
+    const dateScore = header.map((h, j) => (/(date|time|period|day|statistical|تاريخ)/i.test(h) ? 2 : 0) + body.slice(0, 20).filter((r) => parseDateCell(r[j]) != null).length / 20);
+    const dateCol = dateScore.indexOf(Math.max(...dateScore));
+    const energyScore = header.map((h, j) => {
+      if (j === dateCol) return -1;
+      const numeric = body.slice(0, 20).filter((r) => parseNum(r[j]) != null).length / 20;
+      let s = numeric;
+      if (/(yield|energy|kwh|mwh|generation|production|pv|output|انتاج|إنتاج)/i.test(h)) s += 2;
+      if (/(total|lifetime|cumulative|accum|consumption|feed|export|import|income|revenue|co2|tree|coal|power\b|kw\b|ratio)/i.test(h)) s -= 1.5;
+      if (/(daily|day)/i.test(h)) s += 0.5;
+      return s;
+    });
+    const energyCol = energyScore.indexOf(Math.max(...energyScore));
+    return { headerRow: hi, header, dateCol, energyCol };
+  }
+  function rowsToRecords(rows, cols, order) {
+    const { headerRow, dateCol, energyCol, header } = cols;
+    const h = (header[energyCol] || "").toLowerCase();
+    const factor = /mwh/.test(h) ? 1000 : /(^|[^k])wh/.test(h) && !/kwh/.test(h) ? 0.001 : 1;
+    const agg = new Map(); let bad = 0;
+    rows.slice(headerRow + 1).forEach((r) => {
+      const d = parseDateCell(r[dateCol], order); const v = parseNum(r[energyCol]);
+      if (!d) { bad++; return; }
+      if (v == null) { if (!agg.has(d)) agg.set(d, null); return; }
+      agg.set(d, (agg.get(d) || 0) + v * factor);
+    });
+    const records = [...agg.entries()].map(([date, actual]) => ({ date, actual: actual == null ? null : r1(actual) })).sort((a, b) => (a.date < b.date ? -1 : 1));
+    const multiPerDay = rows.length - headerRow - 1 - bad > records.length * 1.5;
+    return { records, skipped: bad, multiPerDay, factor };
+  }
+
+  // ---------- weather API (browser)
+  function weatherUrls(lat, lon, tilt, azimuthOM, start, end, todayISO) {
+    const base = `latitude=${lat}&longitude=${lon}&hourly=global_tilted_irradiance,temperature_2m&tilt=${tilt}&azimuth=${azimuthOM}&timezone=auto`;
+    const urls = [`https://historical-forecast-api.open-meteo.com/v1/forecast?${base}&start_date=${start}&end_date=${end}`];
+    if (daysBetween(end, todayISO) <= 92 && daysBetween(start, todayISO) >= 0) urls.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=1`);
+    return urls;
+  }
+  function mergeHourly(list) {
+    const m = new Map();
+    list.forEach((j) => {
+      if (!j || !j.hourly) return;
+      const h = j.hourly;
+      h.time.forEach((t, i) => {
+        const g = h.global_tilted_irradiance[i], te = h.temperature_2m[i];
+        const prev = m.get(t);
+        if (!prev || (prev.g == null && g != null)) m.set(t, { g, te });
+      });
+    });
+    const time = [...m.keys()].sort();
+    return { time, gti: time.map((t) => m.get(t).g), temp: time.map((t) => m.get(t).te) };
+  }
+
+  // ---------- sample data (synthetic actuals on top of real weather)
+  function sampleActuals(weather, site, seed) {
+    let a = seed || 7;
+    const rand = () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    const dates = Object.keys(weather).sort();
+    const n = dates.length; let soil = 0; const recs = []; const truth = { cleanings: [], badCleaning: null, outage: null };
+    const cleanEvery = 21;
+    const badIdx = Math.floor((n - 6) / cleanEvery) * cleanEvery;
+    const outageIdx = Math.max(5, n - 26);
+    dates.forEach((d, i) => {
+      if (i > 0 && i % cleanEvery === 0) { if (i === badIdx) { soil = 0.07; truth.badCleaning = d; } else soil = 0; truth.cleanings.push(d); }
+      soil += 0.0028 * (0.7 + 0.6 * rand());
+      let perf = (1 - soil) * (1 + 0.02 * (rand() + rand() - 1));
+      if (i >= outageIdx && i < outageIdx + 2) { perf = 0.02 * rand(); if (i === outageIdx) truth.outage = d; }
+      recs.push({ date: d, actual: r1(Math.max(0, weather[d].expected * 0.92 * perf)) });
+    });
+    return { records: recs, truth };
+  }
+
+  return { DEFAULTS, expectedFromWeather, analyze, parseDateCell, parseNum, splitCSV, guessColumns, rowsToRecords, weatherUrls, mergeHourly, sampleActuals, addDays, daysBetween, median, quantile };
+});
+
+</script>
+<script>
+(function () {
+  "use strict";
+  const S = window.SiteCheck;
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const today = () => new Date().toISOString().slice(0, 10);
+  let parsed = null; // {rows, cols}
+  let sampleMode = false;
+
+  try { const saved = JSON.parse(localStorage.getItem("solarops-sitecheck") || "null"); if (saved) Object.keys(saved).forEach((k) => { if ($(k)) { if ($(k).type === "checkbox") $(k).checked = saved[k]; else $(k).value = saved[k]; } }); } catch (e) {}
+  const FIELDS = ["name", "preset", "lat", "lon", "kwp", "ackw", "tilt", "face", "price", "cur", "ccost", "cleanings", "loss", "tc", "calib"];
+  function saveForm() { try { const o = {}; FIELDS.forEach((k) => { o[k] = $(k).type === "checkbox" ? $(k).checked : $(k).value; }); localStorage.setItem("solarops-sitecheck", JSON.stringify(o)); } catch (e) {} }
+  if (!$("preset").value && $("lat").value === "29.97" && $("lon").value === "32.55") $("preset").value = "29.97,32.55";
+  $("preset").addEventListener("change", () => { const v = $("preset").value; if (v) { const [a, b] = v.split(","); $("lat").value = a; $("lon").value = b; } });
+
+  function status(msg, err) { const s = $("status"); s.hidden = !msg; s.textContent = msg || ""; s.classList.toggle("err", !!err); }
+
+  // ---------- file handling
+  const drop = $("drop");
+  ["dragenter", "dragover"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((e) => drop.addEventListener(e, (ev) => { ev.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (ev) => { const f = ev.dataTransfer.files[0]; if (f) readFile(f); });
+  $("file").addEventListener("change", (ev) => { const f = ev.target.files[0]; if (f) readFile(f); });
+
+  function loadXLSX() {
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    return new Promise((res, rej) => { const s = document.createElement("script"); s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; s.onload = () => res(window.XLSX); s.onerror = () => rej(new Error("Could not load the Excel reader. Save the file as CSV and try again.")); document.head.appendChild(s); });
+  }
+  async function readFile(f) {
+    status(""); sampleMode = false;
+    try {
+      let rows;
+      if (/\.xlsx?$/i.test(f.name)) {
+        const X = await loadXLSX(); const wb = X.read(await f.arrayBuffer(), { type: "array" });
+        const ws = wb.Sheets[wb.SheetNames[0]]; rows = X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: "" });
+      } else rows = S.splitCSV(await f.text());
+      if (!rows.length) throw new Error("The file looks empty.");
+      const cols = S.guessColumns(rows);
+      parsed = { rows, cols, name: f.name };
+      const opts = cols.header.map((h, j) => `<option value="${j}">${esc(h || "Column " + (j + 1))}</option>`).join("");
+      $("dcol").innerHTML = opts; $("ecol").innerHTML = opts; $("dcol").value = cols.dateCol; $("ecol").value = cols.energyCol;
+      $("colpick").hidden = false; describeFile(); $("run").disabled = false;
+    } catch (e) { parsed = null; $("run").disabled = true; status(e.message, true); }
+  }
+  function currentRecords() {
+    const cols = Object.assign({}, parsed.cols, { dateCol: +$("dcol").value, energyCol: +$("ecol").value });
+    return S.rowsToRecords(parsed.rows, cols, $("dorder").value);
+  }
+  function describeFile() {
+    if (!parsed) return;
+    const r = currentRecords();
+    const n = r.records.length;
+    $("fileinfo").innerHTML = n ? `<b>${esc(parsed.name)}</b>: ${n} days, ${r.records[0].date} to ${r.records[n - 1].date}.${r.multiPerDay ? " Several rows per day were added up into daily totals." : ""}${r.factor !== 1 ? ` Converted to kWh (×${r.factor}).` : ""}${r.skipped ? ` ${r.skipped} rows without a date were skipped.` : ""} Check the columns below are right.` : `<b>${esc(parsed.name)}</b>: no dated rows found with these columns. Pick the date and energy columns below.`;
+  }
+  ["dcol", "ecol", "dorder"].forEach((id) => $(id).addEventListener("change", describeFile));
+
+  // ---------- run
+  function siteFromForm() {
+    const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+    const site = { name: $("name").value.trim() || "This site", lat: num("lat"), lon: num("lon"), kwp: num("kwp"), acKw: num("ackw") || null, tilt: num("tilt") ?? 10, azimuth: +$("face").value,
+      price: num("price") || 0, currency: $("cur").value, cleaningCost: num("ccost") || 0,
+      cleanings: ($("cleanings").value.match(/[^\s,;]+/g) || []).map((d) => S.parseDateCell(d, $("dorder").value)).filter(Boolean) };
+    if (site.lat == null || site.lon == null || Math.abs(site.lat) > 90 || Math.abs(site.lon) > 180) throw new Error("Enter a valid latitude and longitude.");
+    if (!site.kwp || site.kwp <= 0) throw new Error("Enter the system size in kWp.");
+    return site;
+  }
+  function opts() { return { systemLoss: (parseFloat($("loss").value) || 14) / 100, tempCoeff: (parseFloat($("tc").value) || -0.35) / 100, calibrate: $("calib").checked }; }
+  async function getWeather(site, start, end) {
+    const urls = S.weatherUrls(site.lat, site.lon, site.tilt, site.azimuth, start, end, today());
+    const results = await Promise.all(urls.map((u) => fetch(u).then((r) => r.ok ? r.json() : r.json().then((j) => { throw new Error(j.reason || "Weather service error " + r.status); })).catch((e) => ({ error: e }))));
+    const good = results.filter((r) => r && !r.error);
+    if (!good.length) throw new Error("Could not get weather data: " + (results[0].error && results[0].error.message || "network error") + ". Check your connection and try again.");
+    return S.mergeHourly(good);
+  }
+  $("run").addEventListener("click", () => run(false));
+  $("sample").addEventListener("click", () => run(true));
+
+  async function run(sample) {
+    status(""); saveForm();
+    let site; try { site = siteFromForm(); } catch (e) { status(e.message, true); return; }
+    $("run").disabled = true; $("sample").disabled = true;
+    try {
+      let records, truth = null, end, start;
+      if (sample) {
+        end = S.addDays(today(), -2); start = S.addDays(end, -119);
+      } else {
+        const r = currentRecords(); records = r.records.filter((x) => x.date <= today());
+        if (records.length < 14) throw new Error("Need at least 14 days of daily production to judge a site. Found " + records.length + ".");
+        start = records[0].date; end = records[records.length - 1].date;
+        if (start < "2022-01-01") throw new Error("Weather history starts in 2022. Use data from 2022 onward.");
+        if (S.daysBetween(start, end) > 730) { start = S.addDays(end, -730); records = records.filter((x) => x.date >= start); }
+      }
+      status("Getting the weather for " + start + " to " + end + "…");
+      const hourly = await getWeather(site, start, end);
+      const weather = S.expectedFromWeather(hourly, site, opts());
+      if (sample) {
+        const w2 = {}; Object.keys(weather).filter((d) => d >= start && d <= end).forEach((d) => { w2[d] = weather[d]; });
+        const smp = S.sampleActuals(w2, site, 7); records = smp.records; truth = smp.truth;
+        site.cleanings = truth.cleanings.slice(); if (!site.price) { site.price = 2.1; site.currency = "EGP"; } site.cleaningCost = site.cleaningCost || 3000;
+      }
+      const R = S.analyze(records, weather, site, opts());
+      sampleMode = sample;
+      render(R, site, truth);
+      status(R.noWeatherDays ? `${R.noWeatherDays} days had no weather data yet and are left out.` : "");
+      $("results").scrollIntoView({ behavior: "smooth", block: "start" });
+    } catch (e) { status(e.message, true); }
+    finally { $("run").disabled = !parsed; $("sample").disabled = false; }
+  }
+
+  // ---------- render
+  const fmtK = (v) => Math.round(v).toLocaleString("en-US");
+  const money = (v, site) => site.price ? `${Math.round(v).toLocaleString("en-US")} ${site.currency}` : null;
+  const SEV = ["Info", "Watch", "Fix soon", "Fix now"];
+  function render(R, site, truth) {
+    $("results").hidden = false;
+    $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: dust building up about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: 2.1 EGP/kWh, 3,000 EGP per cleaning. Upload a real export to check an actual site.</div>` : "";
+    const judgedPct = Math.round(R.judgedDays / R.days.length * 100);
+    const lostV = money(R.totalLost * site.price, site);
+    const health = R.days.filter((x) => x.judged).slice(-7).map((x) => x.pi);
+    const now = health.length ? S.median(health) : null;
+    $("summary").innerHTML = [
+      ["Period", `${R.days.length} days`, `${R.start} to ${R.end}`, ""],
+      ["Performance now", now == null ? "–" : Math.round(now * 100) + "%", "of clean level, last 7 judged days", ""],
+      ["Energy lost", fmtK(R.totalLost) + " kWh", lostV ? "≈ " + lostV : "set a price to see money", "loss"],
+      ["Days judged", R.judgedDays, `${judgedPct}% of days${R.missingDays ? `, ${R.missingDays} missing` : ""}`, ""],
+    ].map(([k, v, s, c]) => `<div class="stat"><span class="eyebrow">${k}</span><span class="val ${c}">${v}</span><span class="sub">${s}</span></div>`).join("");
+    $("findings").innerHTML = R.findings.length ? R.findings.map((f) => `
+      <article class="finding">
+        <div class="body">
+          <div class="t"><h3>${esc(f.title)}</h3><span class="pill s${f.sev}">${SEV[f.sev]}</span>${f.ongoing ? '<span class="pill s3">Ongoing</span>' : ""}</div>
+          <p class="muted">${esc(f.text)}</p>
+          <p class="do"><b>Do this:</b> ${esc(f.action)}</p>
+        </div>
+        <div class="money">${f.lostKwh != null ? `<span class="big">${fmtK(f.lostKwh)} kWh${f.lostPerDay ? "/day" : ""}</span>${f.lost != null ? `<span class="s">≈ ${money(f.lost, site)}${f.lostPerDay ? " per day" : " lost"}</span>` : ""}${f.lostPerDay && f.lost != null ? `<span class="s">≈ ${money(f.lost * 30, site)} per month</span>` : ""}` : ""}</div>
+      </article>`).join("") : `<div class="panel">No problems found. The site performed in line with the weather for the whole period.</div>`;
+    chartEnergy($("c1"), R);
+    chartPI($("c2"), R);
+    $("tbody").innerHTML = R.days.map((x) => {
+      const note = x.missing ? "No data" : x.noWeather ? "No weather" : x.outage ? "Outage" : R.cleanings.some((c) => c.date === x.date) ? "Cleaning" : R.drops.some((e) => x.date >= e.start && x.date <= e.end) ? "Drop" : x.cloudy ? "Too cloudy to judge" : "";
+      return `<tr><td>${x.date}</td><td class="mono">${x.poa == null ? "" : x.poa.toFixed(2)}</td><td class="mono">${x.expected == null ? "" : fmtK(x.expected)}</td><td class="mono">${x.actual == null ? "" : fmtK(x.actual)}</td><td class="mono">${x.pi == null ? "" : Math.round(x.pi * 100) + "%"}</td><td class="mono">${x.lost ? fmtK(x.lost) : ""}</td><td class="l">${note}</td></tr>`;
+    }).join("");
+  }
+
+  // ---------- charts
+  const W = 760, M = { t: 14, r: 14, b: 30, l: 54 };
+  function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+  const shortDate = (d) => { const [, m, dd] = d.split("-"); return ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][+m] + " " + +dd; };
+  function frame(el, R, H, yMin, yMax, yFmt) {
+    const iw = W - M.l - M.r, ih = H - M.t - M.b, n = R.days.length;
+    const x = (i) => M.l + (n === 1 ? iw / 2 : (i / (n - 1)) * iw);
+    const y = (v) => M.t + ih - ((v - yMin) / (yMax - yMin)) * ih;
+    const step = niceStep((yMax - yMin) / 4);
+    let g = "";
+    for (let v = Math.ceil(yMin / step) * step; v <= yMax + 1e-9; v += step) g += `<line x1="${M.l}" x2="${W - M.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${M.l - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--ink-3)" font-family="var(--f-mono)">${yFmt(v)}</text>`;
+    const every = Math.max(1, Math.ceil(n / 7));
+    R.days.forEach((d, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="var(--ink-3)" font-family="var(--f-mono)">${shortDate(d.date)}</text>`; });
+    return { x, y, iw, ih, g, H };
+  }
+  function pathOf(R, f, x, y) { let d = "", pen = false; R.days.forEach((day, i) => { const v = f(day); if (v == null) { pen = false; return; } d += (pen ? "L" : "M") + x(i).toFixed(1) + "," + y(v).toFixed(1); pen = true; }); return d; }
+  function attachHover(el, R, fr, tipHtml) {
+    const svg = el.querySelector("svg"), tip = el.querySelector(".tip"), xh = el.querySelector(".xh");
+    const move = (ev) => {
+      const r = svg.getBoundingClientRect(); const px = ((ev.clientX - r.left) / r.width) * W;
+      const n = R.days.length; const i = Math.max(0, Math.min(n - 1, Math.round(((px - M.l) / fr.iw) * (n - 1))));
+      xh.setAttribute("x1", fr.x(i)); xh.setAttribute("x2", fr.x(i)); xh.setAttribute("visibility", "visible");
+      tip.innerHTML = tipHtml(R.days[i]); tip.hidden = false;
+      const tx = (fr.x(i) / W) * r.width; tip.style.left = Math.min(Math.max(tx - tip.offsetWidth / 2, 0), r.width - tip.offsetWidth) + "px"; tip.style.top = "-6px"; tip.style.transform = "translateY(-100%)";
+    };
+    svg.addEventListener("pointermove", move); svg.addEventListener("pointerleave", () => { tip.hidden = true; xh.setAttribute("visibility", "hidden"); });
+  }
+  function cleanMarks(R, fr) { return R.cleanings.map((c) => { const i = R.days.findIndex((d) => d.date === c.date); return i < 0 ? "" : `<line x1="${fr.x(i)}" x2="${fr.x(i)}" y1="${M.t}" y2="${M.t + fr.ih}" stroke="var(--clean)" stroke-width="1.5" stroke-dasharray="2 3"/>`; }).join(""); }
+  function chartEnergy(el, R) {
+    const max = Math.max(1, ...R.days.map((d) => Math.max(d.actual || 0, d.expected || 0))) * 1.08;
+    const fr = frame(el, R, 280, 0, max, (v) => Math.round(v).toLocaleString("en-US"));
+    let gap = "";
+    R.days.forEach((d, i) => { if (d.judged && d.lost > 0) { const w = Math.max(2, fr.iw / R.days.length); gap += `<rect x="${fr.x(i) - w / 2}" y="${fr.y(R.ref * d.expected)}" width="${w}" height="${Math.max(0, fr.y(d.actual) - fr.y(R.ref * d.expected))}" fill="var(--gap)"/>`; } });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${fr.H}" role="img" aria-label="Daily actual versus expected energy">${fr.g}${gap}${cleanMarks(R, fr)}
+      <path d="${pathOf(R, (d) => d.expected == null ? null : R.ref * d.expected, fr.x, fr.y)}" fill="none" stroke="var(--expected)" stroke-width="2" stroke-dasharray="5 4"/>
+      <path d="${pathOf(R, (d) => d.actual, fr.x, fr.y)}" fill="none" stroke="var(--actual)" stroke-width="2" stroke-linejoin="round"/>
+      <line class="xh" y1="${M.t}" y2="${M.t + fr.ih}" stroke="var(--ink-3)" visibility="hidden"/><rect x="${M.l}" y="${M.t}" width="${fr.iw}" height="${fr.ih}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+    attachHover(el, R, fr, (d) => `<div class="eyebrow">${d.date}</div><div>Actual <b class="mono">${d.actual == null ? "no data" : fmtK(d.actual)}</b></div><div>Expected <b class="mono">${d.expected == null ? "no weather" : fmtK(R.ref * d.expected)}</b></div>${d.lost ? `<div>Lost <b class="mono">${fmtK(d.lost)}</b> kWh</div>` : ""}${d.cloudy ? "<div>Cloudy day</div>" : ""}`);
+  }
+  function chartPI(el, R) {
+    const vals = R.days.filter((d) => d.pi != null).map((d) => d.pi);
+    const lo = Math.max(0, Math.min(0.6, ...vals) - 0.05), hi = Math.max(1.1, ...vals) + 0.02;
+    const fr = frame(el, R, 240, lo, hi, (v) => Math.round(v * 100) + "%");
+    let shade = "";
+    const w = fr.iw / Math.max(1, R.days.length - 1);
+    R.days.forEach((d, i) => { if (d.cloudy || d.missing) shade += `<rect x="${fr.x(i) - w / 2}" y="${M.t}" width="${w}" height="${fr.ih}" fill="var(--info-soft)"/>`; });
+    const trend = R.segments.filter((s) => s.slope < -0.0005).map((s) => { const i0 = R.days.findIndex((d) => d.date === s.from), i1 = R.days.findIndex((d) => d.date === s.to); return `<line x1="${fr.x(i0)}" x2="${fr.x(i1)}" y1="${fr.y(s.startLevel)}" y2="${fr.y(s.endLevel)}" stroke="var(--warn)" stroke-width="2.5"/>`; }).join("");
+    const dots = R.days.map((d, i) => d.pi == null ? "" : `<circle cx="${fr.x(i).toFixed(1)}" cy="${fr.y(Math.max(lo, d.pi)).toFixed(1)}" r="2.4" fill="${d.outage ? "var(--crit)" : "var(--actual)"}"/>`).join("");
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${fr.H}" role="img" aria-label="Daily performance relative to the weather">${shade}${fr.g}
+      <line x1="${M.l}" x2="${W - M.r}" y1="${fr.y(R.ref)}" y2="${fr.y(R.ref)}" stroke="var(--ink-3)" stroke-dasharray="3 3"/>${cleanMarks(R, fr)}
+      <path d="${pathOf(R, (d) => d.pi == null ? null : Math.max(lo, d.pi), fr.x, fr.y)}" fill="none" stroke="var(--actual)" stroke-width="1.2" opacity="0.5"/>${dots}${trend}
+      <line class="xh" y1="${M.t}" y2="${M.t + fr.ih}" stroke="var(--ink-3)" visibility="hidden"/><rect x="${M.l}" y="${M.t}" width="${fr.iw}" height="${fr.ih}" fill="transparent"/></svg><div class="tip" hidden></div>`;
+    attachHover(el, R, fr, (d) => `<div class="eyebrow">${d.date}</div><div>${d.pi == null ? (d.missing ? "No data" : d.cloudy ? "Too cloudy to judge" : "No weather") : `Performance <b class="mono">${Math.round(d.pi * 100)}%</b>`}</div>`);
+  }
+})();
+</script>
+</body>
+</html>
