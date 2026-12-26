@@ -90,6 +90,41 @@ th:first-child, td:first-child, td.l { text-align: left; }
 .foot { font-size: 0.8rem; color: var(--ink-3); display: grid; gap: 6px; max-width: 95ch; }
 .foot a { color: var(--ink-2); }
 .sample-note { font-size: 0.85rem; padding: 10px 12px; border-radius: 8px; border: 1px dashed var(--warn); color: var(--ink-2); }
+
+.verdict { border-radius: 12px; padding: 16px 18px; display: grid; gap: 4px; border: 1px solid var(--line); background: var(--panel); }
+.verdict .big { font: 600 1.2rem/1.35 var(--f-body); text-wrap: balance; }
+.verdict.crit { background: var(--crit-soft); border-color: transparent; } .verdict.warn { background: var(--warn-soft); border-color: transparent; }
+.verdict.good { background: var(--good-soft); border-color: transparent; } .verdict.info { background: var(--info-soft); border-color: transparent; }
+.wx { display: grid; gap: 12px; }
+.hero { border-radius: 16px; padding: 20px 22px; color: #fff; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 24px; align-items: center; background: var(--sky); transition: background .3s; }
+.hero.sunny { --sky: linear-gradient(160deg, #2f7fd8 0%, #4aa3ef 55%, #f2b544 140%); }
+.hero.partly { --sky: linear-gradient(160deg, #3f78b8 0%, #6d9cc9 100%); }
+.hero.cloudy { --sky: linear-gradient(160deg, #5b6b7c 0%, #8494a5 100%); }
+.hero.overcast { --sky: linear-gradient(160deg, #3d4753 0%, #626e7b 100%); }
+.hero.rain { --sky: linear-gradient(160deg, #2c3a4c 0%, #4d6178 100%); }
+.hero.none { --sky: linear-gradient(160deg, #4a5560 0%, #6f7a85 100%); }
+.hero .when { font: 500 0.78rem var(--f-mono); letter-spacing: 0.08em; text-transform: uppercase; opacity: 0.9; }
+.hero .main { display: flex; align-items: center; gap: 14px; }
+.hero .main svg { width: 72px; height: 72px; flex: none; }
+.hero .temp { font: 600 3.2rem/1 var(--f-display); }
+.hero .cond { font-size: 1.05rem; font-weight: 500; }
+.hero .facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 0.88rem; opacity: 0.95; margin-top: 8px; }
+.hero .site { background: rgba(255,255,255,0.16); border-radius: 12px; padding: 14px 16px; display: grid; gap: 6px; }
+.hero .pct { font: 600 2.4rem/1 var(--f-display); }
+.hero .row2 { display: flex; justify-content: space-between; gap: 10px; font-size: 0.88rem; }
+.hero .tag { display: inline-flex; align-self: start; justify-self: start; font-size: 0.78rem; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: rgba(255,255,255,0.92); color: #14201b; }
+.hero .tag.bad { background: #ffd9d9; color: #8a1c1c; } .hero .tag.warn { background: #ffeec2; color: #6b4600; }
+.strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; scroll-snap-type: x proximity; }
+.day { flex: 0 0 74px; scroll-snap-align: end; border: 1px solid var(--line); background: var(--panel); border-radius: 12px; padding: 8px 4px; display: grid; justify-items: center; gap: 3px; cursor: pointer; font: inherit; color: var(--ink); }
+.day[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent) inset; }
+.day .dn { font: 500 0.7rem var(--f-mono); color: var(--ink-3); text-transform: uppercase; }
+.day svg { width: 30px; height: 30px; }
+.day .t { font-weight: 600; font-size: 0.9rem; }
+.day .p { font: 500 0.72rem var(--f-mono); padding: 1px 6px; border-radius: 999px; background: var(--good-soft); color: var(--good); }
+.day .p.warn { background: var(--warn-soft); color: var(--warn); } .day .p.bad { background: var(--crit-soft); color: var(--crit); } .day .p.na { background: var(--info-soft); color: var(--ink-3); }
+.detect { font-size: 0.85rem; color: var(--ink-2); background: var(--accent-soft); border-radius: 8px; padding: 8px 10px; }
+.detect b { color: var(--ink); }
+@media (max-width: 640px) { .hero { grid-template-columns: minmax(0, 1fr); } .hero .temp { font-size: 2.6rem; } }
 @media (max-width: 860px) { .steps { grid-template-columns: minmax(0, 1fr); } .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat:nth-child(3) { border-left: 0; } .stat:nth-child(n+3) { border-top: 1px solid var(--line); } }
 @media (max-width: 520px) { .finding { grid-template-columns: minmax(0, 1fr); } .finding .money { text-align: left; } .span2 { grid-column: auto; } }
 </style>
@@ -169,6 +204,12 @@ th:first-child, td:first-child, td.l { text-align: left; }
 
   <div id="results" class="results" hidden>
     <div id="samplebanner"></div>
+    <div class="verdict" id="verdict"></div>
+    <section class="wx" aria-labelledby="wxh">
+      <div class="row" style="justify-content:space-between"><h2 id="wxh">Day by day</h2><span class="eyebrow">Tap a day</span></div>
+      <div class="hero" id="hero"></div>
+      <div class="strip" id="strip" role="group" aria-label="Choose a day"></div>
+    </section>
     <div class="summary" id="summary"></div>
     <section style="display:grid;gap:12px">
       <div class="row" style="justify-content:space-between"><h2>What to look at</h2><span class="eyebrow">Most urgent first</span></div>
@@ -238,12 +279,14 @@ th:first-child, td:first-child, td.l { text-align: left; }
     const o = Object.assign({}, DEFAULTS, opts || {});
     const out = {};
     for (let i = 0; i < hourly.time.length; i++) {
-      const g = hourly.gti[i], t = hourly.temp[i];
+      const g = hourly.gti[i], t = hourly.temp[i], rn = hourly.rain ? hourly.rain[i] : null;
       // preceding-hour mean: the 00:00 value belongs to the previous day
       const stamp = hourly.time[i]; let date = stamp.slice(0, 10);
       if (stamp.slice(11, 13) === "00") date = addDays(date, -1);
-      if (!out[date]) out[date] = { poa: 0, dc: 0, hours: 0, missing: 0 };
+      if (!out[date]) out[date] = { poa: 0, dc: 0, hours: 0, missing: 0, tmax: -99, rain: 0 };
       const d = out[date];
+      if (t != null && t > d.tmax) d.tmax = t;
+      if (rn != null && Number.isFinite(rn)) d.rain += rn;
       if (g == null || !Number.isFinite(g)) { d.missing++; continue; }
       d.hours++;
       const tc = (t == null ? 25 : t) + o.heatRise * g;
@@ -255,7 +298,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
     Object.keys(out).forEach((date) => {
       const d = out[date];
       if (d.hours < 20) return; // incomplete weather day
-      res[date] = { poa: d.poa, expected: d.dc * (1 - o.systemLoss) };
+      res[date] = { poa: d.poa, expected: d.dc * (1 - o.systemLoss), tmax: d.tmax > -99 ? d.tmax : null, rain: d.rain };
     });
     return res;
   }
@@ -273,8 +316,15 @@ th:first-child, td:first-child, td.l { text-align: left; }
       const w = weather[d];
       const actual = byDate.has(d) ? byDate.get(d) : null;
       const expectedRaw = w ? w.expected : null;
-      days.push({ date: d, actual, expectedRaw, poa: w ? w.poa : null });
+      days.push({ date: d, actual, expectedRaw, poa: w ? w.poa : null, tmax: w ? w.tmax : null, rain: w ? w.rain || 0 : null });
     }
+    days.forEach((x, i) => {
+      if (x.poa == null) { x.sky = null; return; }
+      const win = days.slice(Math.max(0, i - 15), i + 16).map((y) => y.poa).filter((v) => v != null);
+      const clear = quantile(win, 0.9);
+      x.sunPct = clear > 0 ? Math.min(1, x.poa / clear) : null;
+      x.sky = x.rain >= 1 ? "rain" : x.sunPct >= 0.85 ? "sunny" : x.sunPct >= 0.6 ? "partly" : x.sunPct >= 0.35 ? "cloudy" : "overcast";
+    });
     const judged = (x) => x.actual != null && x.expectedRaw != null && x.expectedRaw >= o.minYield * site.kwp;
     // calibration: the site's "clean and healthy" level = 90th percentile of raw ratio on judged, non-outage days
     const rawRatios = days.filter(judged).map((x) => x.actual / x.expectedRaw).filter((v) => v > o.outageMax);
@@ -397,10 +447,31 @@ th:first-child, td:first-child, td.l { text-align: left; }
       if (C > 0 && price > 0) rec.intervalDays = Math.round(Math.sqrt((2 * C) / (avgExpected * price * rate)));
     }
 
+    // ---------- monthly check (how most teams do it): month PI = sum actual / sum (ref * expected) over judged days; flag if 5%+ below
+    const months = {};
+    days.forEach((x) => { if (!x.judged) return; const m = x.date.slice(0, 7); (months[m] = months[m] || { a: 0, e: 0 }); months[m].a += x.actual; months[m].e += ref * x.expected; });
+    const monthList = Object.keys(months).sort().map((m) => ({ month: m, pi: months[m].a / months[m].e, complete: addDays(m + "-01", 40).slice(0, 7) <= end.slice(0, 7) && monthEnd(m) <= end }));
+    function monthEnd(m) { const d = new Date(m + "-01T00:00:00Z"); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0); return d.toISOString().slice(0, 10); }
+    function monthlyCatch(from) {
+      const hit = monthList.find((mm) => monthEnd(mm.month) >= from && mm.complete && mm.pi <= 0.95);
+      if (hit) return addDays(monthEnd(hit.month), 1);
+      return null;
+    }
     return { start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
       missingDays: days.filter((x) => x.missing).length, noWeatherDays: days.filter((x) => x.noWeather).length, avgExpected, price,
-      findings: buildFindings() };
+      monthly: monthList, findings: (FIND = buildFindings()), verdict: verdict() };
 
+    var FIND;
+    function verdict() {
+      const real = FIND.filter((x) => x.kind !== "weather");
+      const now = real.filter((x) => x.ongoing || (x.lostPerDay && (x.lostKwh || 0) > 0));
+      const perDayKwh = now.reduce((s2, x) => s2 + (x.lostPerDay ? x.lostKwh || 0 : 0), 0);
+      const past = real.filter((x) => !now.includes(x));
+      const pastKwh = past.reduce((s2, x) => s2 + (x.lostPerDay ? 0 : x.lostKwh || 0), 0);
+      const tone = now.some((x) => x.sev >= 3) ? "crit" : now.length ? "warn" : past.length ? "info" : "good";
+      return { tone, now: now.map((x) => x.title), perDayKwh, perDay: price ? perDayKwh * price : null, past: past.map((x) => x.title), pastKwh, pastMoney: price ? pastKwh * price : null,
+        outageNow: now.some((x) => x.kind === "outage") };
+    }
     function buildFindings() {
       const f = [];
       const money = (kwh) => (price ? kwh * price : null);
@@ -430,6 +501,17 @@ th:first-child, td:first-child, td.l { text-align: left; }
         lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Schedule a cleaning." : "No cleaning needed yet. Keep watching the trend." });
       if (weatherLow.length) f.push({ sev: 0, kind: "weather", title: `${weatherLow.length} low days were just weather`, when: start,
         text: `${weatherLow.length} days produced well below normal, but the weather explains it. These are days a monthly comparison might have flagged or brushed off.`, action: "No action needed." });
+      f.forEach((x) => {
+        const lag = { outage: 1, drop: 3, cleaning: 3 }[x.kind];
+        if (lag == null) return;
+        const flagged = addDays(x.when, lag);
+        if (flagged > end) return;
+        const monthly = monthlyCatch(x.when);
+        const stop = x.end && !x.ongoing ? x.end : end;
+        const avoid = days.filter((d) => d.date >= flagged && d.date <= stop).reduce((s2, d) => s2 + d.lost, 0);
+        const nextMonth = addDays(monthEnd(end.slice(0, 7)), 1);
+        x.detect = { flagged, monthly, monthlyEarliest: monthly ? null : nextMonth, daysEarlier: monthly ? daysBetween(flagged, monthly) : null, avoidKwh: avoid, avoid: money(avoid) };
+      });
       f.sort((a, b) => b.sev - a.sev || (b.lostKwh || 0) - (a.lostKwh || 0));
       return f;
     }
@@ -516,7 +598,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
 
   // ---------- weather API (browser)
   function weatherUrls(lat, lon, tilt, azimuthOM, start, end, todayISO) {
-    const base = `latitude=${lat}&longitude=${lon}&hourly=global_tilted_irradiance,temperature_2m&tilt=${tilt}&azimuth=${azimuthOM}&timezone=auto`;
+    const base = `latitude=${lat}&longitude=${lon}&hourly=global_tilted_irradiance,temperature_2m,precipitation&tilt=${tilt}&azimuth=${azimuthOM}&timezone=auto`;
     const urls = [`https://historical-forecast-api.open-meteo.com/v1/forecast?${base}&start_date=${start}&end_date=${end}`];
     if (daysBetween(end, todayISO) <= 92 && daysBetween(start, todayISO) >= 0) urls.push(`https://api.open-meteo.com/v1/forecast?${base}&past_days=92&forecast_days=1`);
     return urls;
@@ -527,13 +609,13 @@ th:first-child, td:first-child, td.l { text-align: left; }
       if (!j || !j.hourly) return;
       const h = j.hourly;
       h.time.forEach((t, i) => {
-        const g = h.global_tilted_irradiance[i], te = h.temperature_2m[i];
+        const g = h.global_tilted_irradiance[i], te = h.temperature_2m[i], rn = h.precipitation ? h.precipitation[i] : null;
         const prev = m.get(t);
-        if (!prev || (prev.g == null && g != null)) m.set(t, { g, te });
+        if (!prev || (prev.g == null && g != null)) m.set(t, { g, te, rn });
       });
     });
     const time = [...m.keys()].sort();
-    return { time, gti: time.map((t) => m.get(t).g), temp: time.map((t) => m.get(t).te) };
+    return { time, gti: time.map((t) => m.get(t).g), temp: time.map((t) => m.get(t).te), rain: time.map((t) => m.get(t).rn) };
   }
 
   // ---------- sample data (synthetic actuals on top of real weather)
@@ -674,7 +756,8 @@ th:first-child, td:first-child, td.l { text-align: left; }
   const money = (v, site) => site.price ? `${Math.round(v).toLocaleString("en-US")} ${site.currency}` : null;
   const SEV = ["Info", "Watch", "Fix soon", "Fix now"];
   function render(R, site, truth) {
-    $("results").hidden = false;
+    $("results").hidden = false; R.site = site;
+    renderVerdict(R, site);
     $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: dust building up about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: 2.1 EGP/kWh, 3,000 EGP per cleaning. Upload a real export to check an actual site.</div>` : "";
     const judgedPct = Math.round(R.judgedDays / R.days.length * 100);
     const lostV = money(R.totalLost * site.price, site);
@@ -692,15 +775,100 @@ th:first-child, td:first-child, td.l { text-align: left; }
           <div class="t"><h3>${esc(f.title)}</h3><span class="pill s${f.sev}">${SEV[f.sev]}</span>${f.ongoing ? '<span class="pill s3">Ongoing</span>' : ""}</div>
           <p class="muted">${esc(f.text)}</p>
           <p class="do"><b>Do this:</b> ${esc(f.action)}</p>
+          ${detectLine(f, site)}
         </div>
         <div class="money">${f.lostKwh != null ? `<span class="big">${fmtK(f.lostKwh)} kWh${f.lostPerDay ? "/day" : ""}</span>${f.lost != null ? `<span class="s">≈ ${money(f.lost, site)}${f.lostPerDay ? " per day" : " lost"}</span>` : ""}${f.lostPerDay && f.lost != null ? `<span class="s">≈ ${money(f.lost * 30, site)} per month</span>` : ""}` : ""}</div>
       </article>`).join("") : `<div class="panel">No problems found. The site performed in line with the weather for the whole period.</div>`;
+    renderWeather(R);
     chartEnergy($("c1"), R);
     chartPI($("c2"), R);
     $("tbody").innerHTML = R.days.map((x) => {
       const note = x.missing ? "No data" : x.noWeather ? "No weather" : x.outage ? "Outage" : R.cleanings.some((c) => c.date === x.date) ? "Cleaning" : R.drops.some((e) => x.date >= e.start && x.date <= e.end) ? "Drop" : x.cloudy ? "Too cloudy to judge" : "";
-      return `<tr><td>${x.date}</td><td class="mono">${x.poa == null ? "" : x.poa.toFixed(2)}</td><td class="mono">${x.expected == null ? "" : fmtK(x.expected)}</td><td class="mono">${x.actual == null ? "" : fmtK(x.actual)}</td><td class="mono">${x.pi == null ? "" : Math.round(x.pi * 100) + "%"}</td><td class="mono">${x.lost ? fmtK(x.lost) : ""}</td><td class="l">${note}</td></tr>`;
+      return `<tr><td>${x.date}</td><td class="mono">${x.poa == null ? "" : x.poa.toFixed(2)}</td><td class="mono">${x.expected == null ? "" : fmtK(x.expected)}</td><td class="mono">${x.actual == null ? "" : fmtK(x.actual)}</td><td class="mono">${x.pi == null ? "" : Math.round(x.pi * 100) + "%"}</td><td class="mono">${x.lost >= 0.02 * (x.expected || 1) ? fmtK(x.lost) : ""}</td><td class="l">${note}</td></tr>`;
     }).join("");
+  }
+
+
+  // ---------- weather-style view
+  const ICON = {
+    sun: '<circle cx="32" cy="32" r="12" fill="#FFC83D"/><g stroke="#FFC83D" stroke-width="4" stroke-linecap="round"><path d="M32 6v7M32 51v7M6 32h7M51 32h7M13.6 13.6l5 5M45.4 45.4l5 5M13.6 50.4l5-5M45.4 18.6l5-5"/></g>',
+    cloud: (fill) => `<path d="M20 50h26a11 11 0 0 0 0-22 15 15 0 0 0-29 3A9.5 9.5 0 0 0 20 50z" fill="${fill}"/>`,
+  };
+  function skyIcon(sky) {
+    const c = (f) => ICON.cloud(f);
+    const body = sky === "sunny" ? ICON.sun
+      : sky === "partly" ? `<g transform="translate(-6,-8) scale(0.85)">${ICON.sun}</g>${c("#F2F5F8")}`
+      : sky === "cloudy" ? `<g transform="translate(-8,-8) scale(0.8)" opacity="0.7">${c("#C9D2DC")}</g>${c("#E6EBF0")}`
+      : sky === "overcast" ? `<g transform="translate(-8,-8) scale(0.8)">${c("#8E9BA8")}</g>${c("#B4BEC8")}`
+      : sky === "rain" ? `${c("#C3CCD6")}<g stroke="#5BA8F5" stroke-width="3.5" stroke-linecap="round"><path d="M24 54l-3 7M34 54l-3 7M44 54l-3 7"/></g>`
+      : `<circle cx="32" cy="32" r="12" fill="none" stroke="#B4BEC8" stroke-width="3" stroke-dasharray="4 4"/>`;
+    return `<svg viewBox="0 0 64 64" aria-hidden="true">${body}</svg>`;
+  }
+  const SKY = { sunny: "Sunny", partly: "Partly cloudy", cloudy: "Cloudy", overcast: "Very cloudy", rain: "Rain" };
+  const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const wd = (d) => WD[new Date(d + "T00:00:00Z").getUTCDay()];
+  function dayState(R, d) {
+    if (d.missing) return { cls: "na", label: "No data", tag: "No data from the site", tone: "warn" };
+    if (d.noWeather) return { cls: "na", label: "–", tag: "No weather yet", tone: "" };
+    if (d.outage) return { cls: "bad", label: "Out", tag: "Possible outage", tone: "bad" };
+    if (R.cleanings.some((c) => c.date === d.date)) return { cls: "", label: Math.round((d.pi || 0) * 100) + "%", tag: "Cleaning day", tone: "" };
+    if (d.cloudy) return { cls: "na", label: "Cloudy", tag: "Too cloudy to judge, low output is expected", tone: "" };
+    const gap = 1 - d.pi;
+    if (gap >= 0.08) return { cls: "bad", label: Math.round(d.pi * 100) + "%", tag: `Losing ${Math.round(gap * 100)}% vs the weather`, tone: "bad" };
+    if (gap >= 0.03) return { cls: "warn", label: Math.round(d.pi * 100) + "%", tag: `Slightly low (${Math.round(gap * 100)}%)`, tone: "warn" };
+    return { cls: "", label: Math.round(Math.min(d.pi, 1.2) * 100) + "%", tag: "Healthy, in line with the weather", tone: "" };
+  }
+  let selIdx = -1;
+  function renderHero(R, i) {
+    selIdx = i; const d = R.days[i]; const st = dayState(R, d);
+    const sky = d.sky || "none";
+    $("hero").className = "hero " + sky;
+    $("hero").innerHTML = `
+      <div>
+        <div class="when">${wd(d.date)} · ${shortDate(d.date)}</div>
+        <div class="main">${skyIcon(d.sky)}<div><div class="temp">${d.tmax == null ? "–" : Math.round(d.tmax) + "°"}</div><div class="cond">${SKY[d.sky] || "No weather data"}</div></div></div>
+        <div class="facts"><span>☀ ${d.poa == null ? "–" : d.poa.toFixed(1)} kWh/m² sunlight</span>${d.sunPct != null ? `<span>${Math.round(d.sunPct * 100)}% of a clear day</span>` : ""}${d.rain ? `<span>${d.rain.toFixed(1)} mm rain</span>` : ""}</div>
+      </div>
+      <div class="site">
+        <span class="tag ${st.tone}">${esc(st.tag)}</span>
+        <div class="row2"><span>Site made</span><b class="mono">${d.actual == null ? "no data" : fmtK(d.actual) + " kWh"}</b></div>
+        <div class="row2"><span>Weather allowed</span><b class="mono">${d.expected == null ? "–" : fmtK(R.ref * d.expected) + " kWh"}</b></div>
+        <div class="row2" style="align-items:baseline"><span>Performance</span><span class="pct">${d.pi == null ? "–" : Math.round(d.pi * 100) + "%"}</span></div>
+        ${d.lost >= 0.02 * (d.expected || 1) ? `<div class="row2"><span>Lost</span><b class="mono">${fmtK(d.lost)} kWh${R.price ? ` · ${money(d.lost * R.price, R.site)}` : ""}</b></div>` : ""}
+      </div>`;
+    document.querySelectorAll("#strip .day").forEach((b) => b.setAttribute("aria-pressed", +b.dataset.i === i));
+  }
+  function renderWeather(R) {
+    const from = Math.max(0, R.days.length - 30);
+    $("strip").innerHTML = R.days.slice(from).map((d, k) => { const i = from + k; const st = dayState(R, d);
+      return `<button type="button" class="day" data-i="${i}" aria-pressed="false" aria-label="${d.date}, ${SKY[d.sky] || "no weather"}, ${st.tag}"><span class="dn">${wd(d.date)} ${+d.date.slice(8)}</span>${skyIcon(d.sky)}<span class="t">${d.tmax == null ? "–" : Math.round(d.tmax) + "°"}</span><span class="p ${st.cls}">${st.label}</span></button>`; }).join("");
+    $("strip").querySelectorAll(".day").forEach((b) => b.addEventListener("click", () => renderHero(R, +b.dataset.i)));
+    let last = R.days.length - 1; while (last > 0 && R.days[last].actual == null) last--;
+    renderHero(R, last);
+    requestAnimationFrame(() => { $("strip").scrollLeft = $("strip").scrollWidth; });
+  }
+  function renderVerdict(R, site) {
+    const v = R.verdict, el = $("verdict");
+    el.className = "verdict " + v.tone;
+    const m = (x) => (site.price && x != null ? ` (≈ ${money(x, site)})` : "");
+    let big, sub = "";
+    if (v.tone === "good") big = "This site is performing in line with the weather. Nothing needs attention.";
+    else if (v.now.length) {
+      big = v.outageNow ? `This site looks offline right now.` : `This site is losing about ${fmtK(v.perDayKwh)} kWh a day${m(v.perDay)} right now.`;
+      sub = `Cause${v.now.length > 1 ? "s" : ""}: ${v.now.map((t) => t.toLowerCase()).join(", ")}.`;
+    } else big = "No problems right now.";
+    if (v.past.length) sub += ` ${v.past.length} earlier problem${v.past.length > 1 ? "s" : ""} cost about ${fmtK(v.pastKwh)} kWh${m(v.pastMoney)} in this period.`;
+    el.innerHTML = `<span class="eyebrow">Verdict for ${esc(site.name)}</span><span class="big">${esc(big)}</span>${sub ? `<span class="muted">${esc(sub.trim())}</span>` : ""}`;
+  }
+  function detectLine(f, site) {
+    const d = f.detect; if (!d) return "";
+    const n = (a, b) => S.daysBetween(a, b);
+    const flagDays = n(f.when, d.flagged);
+    let txt = `<b>SolarOps flags this on ${shortDate(d.flagged)}</b>, ${flagDays} day${flagDays === 1 ? "" : "s"} after it started. `;
+    if (d.monthly) txt += `A monthly check would catch it on ${shortDate(d.monthly)}: <b>${d.daysEarlier} day${d.daysEarlier === 1 ? "" : "s"} later</b>. `;
+    else txt += `A monthly check wouldn't show it until ${shortDate(d.monthlyEarliest)} at the earliest. `;
+    if (d.avoidKwh > 0) txt += `Acting when SolarOps flags it ${f.ongoing ? "saves" : "would have saved"} about ${fmtK(d.avoidKwh)} kWh${site.price ? ` (≈ ${money(d.avoid, site)})` : ""}.`;
+    return `<p class="detect">${txt}</p>`;
   }
 
   // ---------- charts
@@ -735,12 +903,12 @@ th:first-child, td:first-child, td.l { text-align: left; }
     const max = Math.max(1, ...R.days.map((d) => Math.max(d.actual || 0, d.expected || 0))) * 1.08;
     const fr = frame(el, R, 280, 0, max, (v) => Math.round(v).toLocaleString("en-US"));
     let gap = "";
-    R.days.forEach((d, i) => { if (d.judged && d.lost > 0) { const w = Math.max(2, fr.iw / R.days.length); gap += `<rect x="${fr.x(i) - w / 2}" y="${fr.y(R.ref * d.expected)}" width="${w}" height="${Math.max(0, fr.y(d.actual) - fr.y(R.ref * d.expected))}" fill="var(--gap)"/>`; } });
+    R.days.forEach((d, i) => { if (d.judged && d.lost >= 0.02 * d.expected) { const w = Math.max(2, fr.iw / R.days.length); gap += `<rect x="${fr.x(i) - w / 2}" y="${fr.y(R.ref * d.expected)}" width="${w}" height="${Math.max(0, fr.y(d.actual) - fr.y(R.ref * d.expected))}" fill="var(--gap)"/>`; } });
     el.innerHTML = `<svg viewBox="0 0 ${W} ${fr.H}" role="img" aria-label="Daily actual versus expected energy">${fr.g}${gap}${cleanMarks(R, fr)}
       <path d="${pathOf(R, (d) => d.expected == null ? null : R.ref * d.expected, fr.x, fr.y)}" fill="none" stroke="var(--expected)" stroke-width="2" stroke-dasharray="5 4"/>
       <path d="${pathOf(R, (d) => d.actual, fr.x, fr.y)}" fill="none" stroke="var(--actual)" stroke-width="2" stroke-linejoin="round"/>
       <line class="xh" y1="${M.t}" y2="${M.t + fr.ih}" stroke="var(--ink-3)" visibility="hidden"/><rect x="${M.l}" y="${M.t}" width="${fr.iw}" height="${fr.ih}" fill="transparent"/></svg><div class="tip" hidden></div>`;
-    attachHover(el, R, fr, (d) => `<div class="eyebrow">${d.date}</div><div>Actual <b class="mono">${d.actual == null ? "no data" : fmtK(d.actual)}</b></div><div>Expected <b class="mono">${d.expected == null ? "no weather" : fmtK(R.ref * d.expected)}</b></div>${d.lost ? `<div>Lost <b class="mono">${fmtK(d.lost)}</b> kWh</div>` : ""}${d.cloudy ? "<div>Cloudy day</div>" : ""}`);
+    attachHover(el, R, fr, (d) => `<div class="eyebrow">${d.date}</div><div>Actual <b class="mono">${d.actual == null ? "no data" : fmtK(d.actual)}</b></div><div>Expected <b class="mono">${d.expected == null ? "no weather" : fmtK(R.ref * d.expected)}</b></div>${d.lost >= 0.02 * (d.expected || 1) ? `<div>Lost <b class="mono">${fmtK(d.lost)}</b> kWh</div>` : ""}${d.cloudy ? "<div>Cloudy day</div>" : ""}`);
   }
   function chartPI(el, R) {
     const vals = R.days.filter((d) => d.pi != null).map((d) => d.pi);
