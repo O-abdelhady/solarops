@@ -350,14 +350,20 @@ th:first-child, td:first-child, td.l { text-align: left; }
 
     // 2) cleanings: user-entered, plus detected upward jumps
     const NJ = J.filter((e) => !e.x.outage);
+    // day-to-day noise of this site's data (robust): jumps and trends must stand out from it
+    const diffs = []; for (let k = 1; k < NJ.length; k++) diffs.push(NJ[k].x.pi - NJ[k - 1].x.pi);
+    const md = median(diffs);
+    const noise = diffs.length > 5 ? (1.4826 * median(diffs.map((v) => Math.abs(v - md)))) / Math.SQRT2 : 0.02;
+    const jumpThr = Math.max(o.cleanJump, 2.0 * noise); // multi-day step must clear 2x the site's daily noise
+    const dayThr = Math.max(0.01, 1.0 * noise);
     const cleanings = [];
     const userClean = (site.cleanings || []).filter((d) => d >= start && d <= end).sort();
     userClean.forEach((d) => cleanings.push({ date: d, source: "entered" }));
     for (let k = 5; k < NJ.length - 2; k++) {
       const before = median(NJ.slice(k - 5, k).map((e) => e.x.pi));
-      const after = median(NJ.slice(k, k + 3).map((e) => e.x.pi));
+      const after = median(NJ.slice(k, k + 5).map((e) => e.x.pi));
       const prevDay = NJ[k - 1].x.pi;
-      if (after - before >= o.cleanJump && NJ[k].x.pi - prevDay >= o.cleanJump && after > before) {
+      if (after - before >= jumpThr && NJ[k].x.pi - prevDay >= dayThr && after > before) {
         const d = NJ[k].x.date;
         const near = cleanings.some((c) => Math.abs(daysBetween(c.date, d)) <= 3);
         if (!near) cleanings.push({ date: d, source: "detected" });
@@ -397,10 +403,14 @@ th:first-child, td:first-child, td.l { text-align: left; }
       if (pts.length < 10) continue;
       const xs = pts.map((e) => daysBetween(start, e.x.date)), ys = pts.map((e) => e.x.pi);
       const f = linfit(xs, ys); if (!f) continue;
-      segments.push({ from: pts[0].x.date, to: pts[pts.length - 1].x.date, slope: f.slope, intercept: f.intercept, n: pts.length,
+      const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+      const sxx = xs.reduce((a, v) => a + (v - mx) ** 2, 0);
+      const resid = ys.map((y, i) => y - (f.intercept + f.slope * xs[i]));
+      const se = Math.sqrt(resid.reduce((a, r) => a + r * r, 0) / Math.max(1, ys.length - 2) / sxx);
+      segments.push({ se, significant: f.slope < 0 && Math.abs(f.slope) >= 3 * se, from: pts[0].x.date, to: pts[pts.length - 1].x.date, slope: f.slope, intercept: f.intercept, n: pts.length,
         startLevel: f.intercept + f.slope * xs[0], endLevel: f.intercept + f.slope * xs[xs.length - 1] });
     }
-    const soilingSegs = segments.filter((g) => g.slope < -0.0005);
+    const soilingSegs = segments.filter((g) => g.slope < -0.0005 && g.significant);
     const rate = soilingSegs.length ? median(soilingSegs.map((g) => -g.slope)) : 0; // fraction per day
     const lastSeg = segments[segments.length - 1] || null;
     const currentLevel = lastSeg ? lastSeg.endLevel : null;
@@ -415,6 +425,8 @@ th:first-child, td:first-child, td.l { text-align: left; }
       c.gain = c.after != null && c.before != null ? c.after - c.before : null;
       c.shortfall = c.after != null ? ref - c.after : null;
       c.incomplete = c.shortfall != null && c.shortfall >= o.cleanShortfall;
+      c.rainMm = days.filter((x) => x.date >= addDays(c.date, -2) && x.date <= c.date).reduce((s2, x) => s2 + (x.rain || 0), 0);
+      c.label = c.source === "entered" ? "cleaning" : c.rainMm >= 2 ? "likely rain wash" : "possible cleaning or recovery event";
     });
 
     // 6) weather-explained low days: actual well below typical, but PI normal
@@ -456,7 +468,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
       if (hit) return addDays(monthEnd(hit.month), 1);
       return null;
     }
-    return { start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
+    return { noise, jumpThreshold: jumpThr, start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
       missingDays: days.filter((x) => x.missing).length, noWeatherDays: days.filter((x) => x.noWeather).length, avgExpected, price,
       monthly: monthList, findings: (FIND = buildFindings()), verdict: verdict() };
 
@@ -476,28 +488,41 @@ th:first-child, td:first-child, td.l { text-align: left; }
       const money = (kwh) => (price ? kwh * price : null);
       outages.forEach((e) => f.push({ sev: e.ongoing ? 3 : 2, kind: "outage", title: "Possible outage", when: e.start, end: e.end, ongoing: e.ongoing,
         text: `Output was ${e.days === 1 ? "near zero on" : `near zero for ${e.days} days from`} ${e.start}${e.days > 1 ? ` to ${e.end}` : ""} while the weather was good enough to produce.`,
-        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: "Check inverter alarms and AC breakers first. If the inverter is fine, check the meter and communications link." }));
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: "Check inverter alarms and AC breakers first. If the inverter is fine, check the meter and communications link.",
+        evidence: `Production stayed at or below ${Math.round(o.outageMax * 100)}% of the weather-based expected output on ${e.days} day${e.days === 1 ? "" : "s"} with enough sun to judge.`,
+        alternatives: "a meter or communications fault reporting zero while the site produces, a grid outage, or a planned shutdown." }));
       drops.forEach((e) => f.push({ sev: e.ongoing ? 3 : 1, kind: "drop", title: e.ongoing ? "Sudden drop, still not recovered" : "Sudden drop (recovered)", when: e.start, end: e.end, ongoing: e.ongoing,
-        text: `Performance fell from ${Math.round(e.before * 100)}% to ${Math.round(e.level * 100)}% of normal on ${e.start}${e.ongoing ? " and has not come back" : `, back to normal after ${e.end}`}. A sudden step like this points to equipment (a string, fuse, or inverter MPPT), not dust.`,
-        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: e.ongoing ? "Compare strings or inverters on the site to find which one dropped, then inspect fuses, connectors and modules on it." : "Recovered. Note the cause in the maintenance log." }));
+        text: `Performance fell from ${Math.round(e.before * 100)}% to ${Math.round(e.level * 100)}% of normal on ${e.start}${e.ongoing ? " and has not come back" : `, back to normal after ${e.end}`}. A sudden step like this is more typical of equipment (a string, fuse or inverter input) than of dust, which builds up gradually.`,
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: e.ongoing ? "Compare strings or inverters on the site to find which one dropped, then inspect fuses, connectors and modules on it." : "Recovered. Note the cause in the maintenance log.",
+        evidence: `Median performance over the 10 judged days before ${e.start} was ${Math.round(e.before * 100)}%; from ${e.start} it was ${Math.round(e.level * 100)}%, with the first 3 days all clearly lower.`,
+        alternatives: "new shading, a meter or monitoring change, or curtailment by the grid operator." }));
       cleanings.forEach((c, ci) => {
         if (!c.incomplete) return;
         const next = cleanings.slice(ci + 1).find((n) => n.after != null);
-        const what = c.source === "entered" ? "cleaning" : "jump in output (likely cleaning or rain)";
+        const what = c.source === "entered" ? "cleaning" : c.label;
         if (next && !next.incomplete) {
           const lostKwh = days.filter((x) => x.date >= c.date && x.date < next.date && x.judged).reduce((s, x) => s + Math.min(x.lost, c.shortfall * x.expected), 0);
-          f.push({ sev: 1, kind: "cleaning", title: "Past cleaning did not fully recover output", when: c.date, end: next.date,
-            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. The next cleaning on ${next.date} fixed it.`,
+          f.push({ sev: 1, kind: "cleaning", title: c.source === "entered" ? "Output did not fully recover after a past cleaning" : "Output did not fully recover after a past recovery event", when: c.date, end: next.date,
+            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. The next ${next.label} on ${next.date} brought it back.`,
+            evidence: `The 3 judged days after ${c.date} had a median of ${Math.round(c.after * 100)}% of the clean level (the site's best performance), compared with ${c.before == null ? "n/a" : Math.round(c.before * 100) + "%"} just before.`,
+            alternatives: "residue or edge dust left behind, a fault that started around the same time, or new shading.",
             lostKwh, lost: money(lostKwh), action: "Resolved. Worth asking what was different about that cleaning (method, water, time of day)." });
         } else {
-          f.push({ sev: 2, kind: "cleaning", title: "Last cleaning did not fully recover output", when: c.date, ongoing: true,
+          f.push({ sev: 2, kind: "cleaning", title: c.source === "entered" ? "Output did not fully recover after the last cleaning" : "Output did not fully recover after the last recovery event", when: c.date, ongoing: true,
             text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. About ${Math.round(c.shortfall * 100)}% is still missing.`,
+            evidence: `The 3 judged days after ${c.date} had a median of ${Math.round(c.after * 100)}% of the clean level (the site's best performance), compared with ${c.before == null ? "n/a" : Math.round(c.before * 100) + "%"} just before.`,
+            alternatives: "residue or edge dust left behind, a fault that started around the same time, or new shading.",
             lostKwh: c.shortfall * avgExpected, lostPerDay: true, lost: money(c.shortfall * avgExpected), action: "Inspect panel edges and the glass surface for leftover dust or residue. Check the cleaning method (water, timing, edges)." });
         }
       });
-      if (rec && rec.ratePctPerDay >= 0.05 && (rec.currentLossPct || 0) >= 2) f.push({ sev: rec.currentLossPct >= 5 ? 2 : 1, kind: "soiling", title: "Dust building up", when: lastSeg ? lastSeg.from : start,
-        text: `Output is falling about ${rec.ratePctPerDay.toFixed(2)}% per day between cleanings${rec.currentLossPct != null ? `, and dust has cost about ${rec.currentLossPct.toFixed(1)}% of output since the last cleaning` : ""}.${rec.intervalDays ? ` At your cleaning cost and energy price, the best interval is about every ${rec.intervalDays} days.` : ""}`,
-        lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Schedule a cleaning." : "No cleaning needed yet. Keep watching the trend." });
+      if (rec && rec.ratePctPerDay >= 0.05 && (rec.currentLossPct || 0) >= 2) {
+        const segRain = lastSeg ? days.filter((x) => x.date >= lastSeg.from && x.date <= lastSeg.to).reduce((s2, x) => s2 + (x.rain || 0), 0) : 0;
+        f.push({ sev: rec.currentLossPct >= 5 ? 2 : 1, kind: "soiling", title: "Estimated soiling-related loss", when: lastSeg ? lastSeg.from : start,
+        text: `Performance has been sliding about ${rec.ratePctPerDay.toFixed(2)}% per day between cleaning or recovery events, which is consistent with soiling${rec.currentLossPct != null ? `. Estimated loss since the last event: about ${rec.currentLossPct.toFixed(1)}%` : ""}.${rec.intervalDays ? ` At your cleaning cost and energy price, the most economical interval is about every ${rec.intervalDays} days.` : ""}`,
+        evidence: lastSeg ? `${lastSeg.n} judged days from ${lastSeg.from} to ${lastSeg.to}: performance went from ${Math.round(lastSeg.startLevel * 100)}% to ${Math.round(lastSeg.endLevel * 100)}% along a steady line, with no sudden step.${segRain >= 5 ? ` About ${Math.round(segRain)} mm of rain fell in that time.` : " No significant rain in that time."}` : null,
+        alternatives: "slowly changing shade (sun angle or vegetation), a slowly failing string, or a bias in the weather estimate. Module degradation is far slower (about 0.5% a year).",
+        lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Cleaning recommended. Check the panels first to confirm dust is the cause." : "No action yet. Keep watching the trend." });
+      }
       if (weatherLow.length) f.push({ sev: 0, kind: "weather", title: `${weatherLow.length} low days were just weather`, when: start,
         text: `${weatherLow.length} days produced well below normal, but the weather explains it. These are days a monthly comparison might have flagged or brushed off.`, action: "No action needed." });
       f.forEach((x) => {
@@ -757,7 +782,7 @@ th:first-child, td:first-child, td.l { text-align: left; }
   function render(R, site, truth) {
     $("results").hidden = false; R.site = site;
     renderVerdict(R, site);
-    $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: dust building up about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: $0.10 per kWh, $100 per cleaning. Upload a real export to check an actual site.</div>` : "";
+    $("samplebanner").innerHTML = sampleMode ? `<div class="sample-note"><b>Sample data.</b> The weather is real for ${site.name === "This site" ? "this" : esc(site.name) + "'s"} location, but the production is simulated: simulated soiling of about 0.28% a day, a cleaning every 3 weeks with the latest one done badly, and a 2-day outage. Prices assumed: $0.10 per kWh, $100 per cleaning. Upload a real export to check an actual site.</div>` : "";
     const judgedPct = Math.round(R.judgedDays / R.days.length * 100);
     const lostV = money(R.totalLost * site.price, site);
     const health = R.days.filter((x) => x.judged).slice(-7).map((x) => x.pi);
@@ -773,7 +798,8 @@ th:first-child, td:first-child, td.l { text-align: left; }
         <div class="body">
           <div class="t"><h3>${esc(f.title)}</h3><span class="pill s${f.sev}">${SEV[f.sev]}</span>${f.ongoing ? '<span class="pill s3">Ongoing</span>' : ""}</div>
           <p class="muted">${esc(f.text)}</p>
-          <p class="do"><b>Do this:</b> ${esc(f.action)}</p>
+          ${f.evidence ? `<p class="small muted"><b>Evidence:</b> ${esc(f.evidence)}</p>` : ""}${f.alternatives ? `<p class="small muted"><b>Other possible causes:</b> ${esc(f.alternatives)}</p>` : ""}
+          <p class="do"><b>Suggested next step:</b> ${esc(f.action)}</p>
           ${detectLine(f, site)}
         </div>
         <div class="money">${f.lostKwh != null ? `<span class="big">${fmtK(f.lostKwh)} kWh${f.lostPerDay ? "/day" : ""}</span>${f.lost != null ? `<span class="s">≈ ${money(f.lost, site)}${f.lostPerDay ? " per day" : " lost"}</span>` : ""}${f.lostPerDay && f.lost != null ? `<span class="s">≈ ${money(f.lost * 30, site)} per month</span>` : ""}` : ""}</div>

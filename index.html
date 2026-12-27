@@ -527,6 +527,28 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
     });
   }
 
+  /** After a work order is closed, what does the production data say? Deterministic, from valid measurements only.
+      verified: event recovered (RECOVERY_MIN_DAYS valid days at or above the Rule 1 threshold).
+      persists: the condition is still present after the work order was closed, or valid days since then are still below threshold.
+      awaiting: not enough valid days since the closure yet. insufficient: days have passed but readings are missing.
+      Missing days never count as recovery. */
+  function verifyRepair(task, ev, siteRecordsSorted, capacityKwp) {
+    if (!task || !ev || ev.kind !== "production") return null;
+    if (task.status !== "Resolved") return { state: "in_progress", label: "Maintenance in progress" };
+    const since = task.resolvedAt || ev.end;
+    if (ev.recovered) return { state: "verified", label: "Recovery verified", detail: `Production was back at or above ${RULES.UNDERPERF_EPI * 100}% of expected on ${RULES.RECOVERY_MIN_DAYS} valid days, confirmed ${fmtDate(ev.recoveredOn)}.` };
+    const lastDate = siteRecordsSorted.length ? siteRecordsSorted[siteRecordsSorted.length - 1].date : since;
+    const after = siteRecordsSorted.filter((r) => r.date > since);
+    const valid = after.filter(isValidPair);
+    const bad = valid.filter((r) => r.actualKwh / r.expectedKwh < RULES.UNDERPERF_EPI && r.expectedKwh / capacityKwp > RULES.UNDERPERF_MIN_YIELD);
+    const elapsed = lastDate > since ? daysBetween(since, lastDate) : 0;
+    if (bad.length > 0 && (ev.ongoing || bad.length >= RULES.UNDERPERF_MIN_DAYS))
+      return { state: "persists", label: "Underperformance persists", detail: `The work order was closed on ${fmtDate(since)}, but ${bad.length} valid day${bad.length === 1 ? "" : "s"} since then ${bad.length === 1 ? "is" : "are"} still below ${RULES.UNDERPERF_EPI * 100}% of expected.` };
+    if (elapsed >= 5 && valid.length < RULES.RECOVERY_MIN_DAYS)
+      return { state: "insufficient", label: "Insufficient data", detail: `Only ${valid.length} valid day${valid.length === 1 ? "" : "s"} of data in the ${elapsed} days since the work order was closed. Missing days never count as recovery, so recovery can't be confirmed yet.` };
+    return { state: "awaiting", label: "Awaiting recovery verification", detail: `Closed on ${fmtDate(since)}. SolarOps confirms recovery after ${RULES.RECOVERY_MIN_DAYS} valid days at or above ${RULES.UNDERPERF_EPI * 100}% of expected${valid.length ? ` (${valid.length} valid day${valid.length === 1 ? "" : "s"} so far)` : " (no valid readings since then yet)"}.` };
+  }
+
   /** Maintenance state only: whether a linked work order is closed. Never used for anomaly or site status. */
   function isResolved(ev, tasks) {
     return (tasks || []).some((t) => t.anomalyId === ev.id && t.status === "Resolved");
@@ -569,11 +591,18 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
 
   function buildInsight(ctx) {
     // ctx: { site, metrics (period), event (periodEvent or null), status, settings }
-    const { site, metrics: m, event: e, status, settings } = ctx;
+    const { site, metrics: m, event: e, status, settings, baselineKind } = ctx;
     const price = (settings || DEFAULT_SETTINGS).energyValue;
     const base = { dataLimits: [] };
     if (m.coverage != null && m.coverage < 100) base.dataLimits.push(`Data coverage is ${m.coverage}% (${m.validDays} of ${m.eligibleDays} eligible days have both a measurement and a baseline). Missing days are excluded from every figure above and are never counted as zero production.`);
-    base.dataLimits.push("Expected generation is the supplied baseline (demo: synthetic baseline). If the baseline is wrong, EPI and shortfall are wrong with it. Confirm the baseline source before acting.");
+    const bk = baselineKind || "supplied";
+    base.dataLimits.push(bk === "weather_synthetic"
+      ? "Expected generation is estimated from real weather at this site's location (hourly sunlight on the panels and air temperature from Open-Meteo, with assumed system losses). It is a model estimate, not a validated model of this plant. The production figures in this demo are synthetic, shaped to follow that weather."
+      : bk === "weather"
+      ? "Expected generation is estimated from real weather at this site's location (hourly sunlight on the panels and air temperature from Open-Meteo), calibrated to this site's best-performing days. It is a model estimate, not a validated model of this plant: single days can be off by several percent, and inverter clipping is only modelled if an AC limit is set for the site."
+      : bk === "synthetic"
+      ? "Expected generation is a synthetic demo baseline, not derived from real weather. If the baseline is wrong, EPI and shortfall are wrong with it."
+      : "Expected generation is the baseline supplied with the data (for example a portal or simulation export). If that baseline is wrong, EPI and shortfall are wrong with it. Add the site's location to use a weather-based estimate instead.");
     base.dataLimits.push("Daily energy totals cannot show which inverter, string or module is responsible, and cannot confirm a physical cause. Inverter event logs or alarms are needed for that.");
 
     if (status.status === "Insufficient data") return Object.assign(base, {
@@ -588,18 +617,22 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
     if (e && e.kind === "production" && !e.ongoing && !e.recovered) base.dataLimits.unshift(`Recovery not yet confirmed. The rule condition stopped after ${fmtDate(e.end)}, but SolarOps needs ${RULES.RECOVERY_MIN_DAYS} valid days at or above ${RULES.UNDERPERF_EPI * 100}% of expected before treating the site as recovered.`);
     if (e && e.rule === "possible_outage") return Object.assign(base, {
       headline: e.label,
-      observation: `Measured production was near zero (${e.periodEpi}% of expected) for ${e.periodDays} consecutive day${e.periodDays === 1 ? "" : "s"} from ${fmtDate(e.start)}${e.ongoing ? ", and the condition is still present in the latest data" : " to " + fmtDate(e.end)}, while the expected baseline for those days was substantial.`,
+      observation: (e.periodDays < e.days
+        ? `This outage began on ${fmtDate(e.start)} and has lasted ${e.days} days${e.ongoing ? " so far" : ", until " + fmtDate(e.end)}. ${e.periodDays} of those days fall in the selected period, where production was near zero (${e.periodEpi}% of expected)`
+        : `Measured production was near zero (${e.periodEpi}% of expected) for ${e.days} consecutive day${e.days === 1 ? "" : "s"} from ${fmtDate(e.start)}${e.ongoing ? ", and the condition is still present in the latest data" : " to " + fmtDate(e.end)}`) + ", while the expected output for those days was substantial.",
       evidence: `Actual: ${kwh(e.periodActual)}. Expected: ${kwh(e.periodExpected)}. Average expected per kWp on those days: ${round(e.periodExpected / e.periodDays / site.capacityKwp, 2)} kWh/kWp (rule threshold ${RULES.OUTAGE_MIN_YIELD}). ${e.ruleText}`,
-      exposure: `Observed energy shortfall vs baseline: ${kwh(e.periodShortfall)}. Estimated shortfall value: ${money(e.periodValue)} at an assumed $${price.toFixed(2)}/kWh. This is an illustrative proxy for the period, not verified lost revenue.`,
+      exposure: `In the selected period: ${kwh(e.periodShortfall)} short of expected, about ${money(e.periodValue)} at an assumed $${price.toFixed(2)}/kWh.${e.periodDays < e.days ? ` Since the outage began: ${kwh(e.shortfallKwh)}, about ${money(e.shortfallKwh * price)}.` : ""} An estimate, not verified lost revenue.`,
       explanations: ["Inverter or AC disconnect trip (site offline)", "Utility or interconnection outage", "Meter or communications fault reporting zero while the site produces", "Planned shutdown not recorded in SolarOps"],
       nextStep: "Confirm with the inverter portal or on-site whether the system is actually offline. If it is, attempt a remote reset where supported, then dispatch a technician. If production is fine on site, treat this as a monitoring fault.",
     });
 
     if (e && e.rule === "sustained_underperformance") return Object.assign(base, {
       headline: e.label,
-      observation: `Generation was ${round(100 - e.periodEpi, 0)}% below the supplied expected baseline during ${e.periodDays} consecutive valid reporting day${e.periodDays === 1 ? "" : "s"} starting ${fmtDate(e.start)}${e.ongoing ? ", and the pattern continues in the latest data" : ", ending " + fmtDate(e.end)}.`,
-      evidence: `Actual: ${kwh(e.periodActual)}. Expected: ${kwh(e.periodExpected)}. EPI over the event: ${e.periodEpi}%. Valid data coverage in the period: ${m.coverage}%. ${e.ruleText}`,
-      exposure: `Observed energy shortfall vs baseline: ${kwh(e.periodShortfall)}. Estimated shortfall value: ${money(e.periodValue)} at an assumed $${price.toFixed(2)}/kWh. Illustrative proxy only; actual tariff or PPA terms may differ.`,
+      observation: e.periodDays < e.days
+        ? `This underperformance began on ${fmtDate(e.start)} and has lasted ${e.days} days${e.ongoing ? " so far" : ", until " + fmtDate(e.end)}. In the selected period it covers ${e.periodDays} day${e.periodDays === 1 ? "" : "s"}, with generation ${round(100 - e.periodEpi, 0)}% below expected.`
+        : `Generation was ${round(100 - e.periodEpi, 0)}% below expected for ${e.days} consecutive day${e.days === 1 ? "" : "s"} starting ${fmtDate(e.start)}${e.ongoing ? ", and the pattern continues in the latest data" : ", ending " + fmtDate(e.end)}.`,
+      evidence: `In the selected period: actual ${kwh(e.periodActual)}, expected ${kwh(e.periodExpected)}, EPI ${e.periodEpi}%.${e.periodDays < e.days ? ` Whole event: EPI ${e.epi}% over ${e.days} days.` : ""} Valid data coverage in the period: ${m.coverage}%. ${e.ruleText}`,
+      exposure: `In the selected period: ${kwh(e.periodShortfall)} short of expected, about ${money(e.periodValue)} at an assumed $${price.toFixed(2)}/kWh.${e.periodDays < e.days ? ` Since it began: ${kwh(e.shortfallKwh)}, about ${money(e.shortfallKwh * price)}.` : ""} An estimate; actual tariff or PPA terms may differ.`,
       explanations: ["One or more inverters or strings offline (partial availability)", "Soiling, shading or module damage reducing DC output", "Inverter derating or clipping settings changed", "Weather-baseline mismatch (baseline too optimistic for the period)", "Meter or monitoring measurement error"],
       nextStep: "Review inverter fault logs and per-inverter output for the event dates, confirm meter readings against the utility, and verify the expected-generation baseline before scheduling physical maintenance.",
     });
@@ -734,11 +767,14 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       const siteSettings = Object.assign({}, settings, { energyValue: priceFor(site, settings) });
       const metrics = siteMetrics(state.records, site, dates, settings);
       const events = detectAnomalies(state.records, site);
-      events.forEach((e) => { e.lifecycle = lifecycleOf(e, dates); });
+      const siteRecs = state.records.filter((r) => r.siteId === site.id && r.date >= site.commissioned).sort((x, y) => (x.date < y.date ? -1 : 1));
+      const recWeather = siteRecs.filter((r) => r.baselineSource === "weather").length;
+      const baselineKind = recWeather > siteRecs.length / 2 ? (siteRecs.some((r) => ["demo_monitoring", "synthetic_demo", "mock_connector", "mock"].includes(r.dataSource)) ? "weather_synthetic" : "weather") : (siteRecs.some((r) => r.baselineSource === "demo_baseline") ? "synthetic" : "supplied");
+      events.forEach((e) => { e.lifecycle = lifecycleOf(e, dates); e.verify = verifyRepair(taskForEvent(e.id, state.tasks), e, siteRecs, site.capacityKwp); });
       const periodEvents = events.map((e) => eventInPeriod(e, state.records, dates, siteSettings)).filter(Boolean);
       const status = siteStatus(metrics, periodEvents.filter((e) => e.kind === "production" ? !e.recovered : true));
       const historicalEvents = events.filter((e) => e.lifecycle === "Historical");
-      perSite[site.id] = { site, metrics, events, periodEvents, historicalEvents, status };
+      perSite[site.id] = { site, metrics, events, periodEvents, historicalEvents, status, baselineKind };
       allPeriodEvents.push(...periodEvents);
     });
     const ranked = rankAnomalies(allPeriodEvents, state.tasks);
@@ -749,7 +785,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       const primary = ps.periodEvents.filter((e) => e.kind === "production" && !e.recovered).sort((a, b) => (a.rank || 99) - (b.rank || 99))[0]
         || ps.periodEvents.find((e) => e.kind === "data") || null;
       ps.primaryEvent = primary;
-      ps.insight = buildInsight({ site: ps.site, metrics: ps.metrics, event: primary, status: ps.status, settings: Object.assign({}, settings, { energyValue: priceFor(ps.site, settings) }) });
+      ps.insight = buildInsight({ site: ps.site, baselineKind: ps.baselineKind, metrics: ps.metrics, event: primary, status: ps.status, settings: Object.assign({}, settings, { energyValue: priceFor(ps.site, settings) }) });
     });
     const portfolio = portfolioMetrics(Object.values(perSite).map((p) => p.metrics), settings);
     const dataIssues = allPeriodEvents.filter((e) => e.kind === "data");
@@ -762,7 +798,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
     DEMO_END, DEMO_DAYS, DEFAULT_SETTINGS, RULES, STATUSES, PRIORITIES, TEAM, SITES, REQUIRED_COLS, OPTIONAL_COLS,
     toISO, parseISO, addDays, daysBetween, periodDates, priceFor, fmtDate, fmtDateLong, round, money, kwh,
     generateDemoRecords, mergeRecords, isValidPair,
-    siteMetrics, portfolioMetrics, detectAnomalies, eventInPeriod, rankAnomalies, siteStatus, isResolved, buildInsight,
+    siteMetrics, portfolioMetrics, detectAnomalies, verifyRepair, eventInPeriod, rankAnomalies, siteStatus, isResolved, buildInsight,
     assessRecovery, lifecycleOf, taskForEvent, canCreateTask,
     newTaskId, defaultPriority, seedTasks, parseCSV, validateImport, sampleCSV, compute,
   };
@@ -812,6 +848,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       energyValue: row.electricity_value_per_kwh == null ? null : Number(row.electricity_value_per_kwh),
       lat: row.latitude == null ? null : Number(row.latitude), lon: row.longitude == null ? null : Number(row.longitude),
       tilt: row.tilt_deg == null ? null : Number(row.tilt_deg), azimuth: row.azimuth_deg == null ? null : Number(row.azimuth_deg),
+      acKw: row.ac_kw == null ? null : Number(row.ac_kw), acSupported: "ac_kw" in row,
       locationSupported: "latitude" in row,
     };
   }
@@ -873,6 +910,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
     if (site.withLocation) {
       const n = (v) => (v === "" || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
       row.latitude = n(site.lat); row.longitude = n(site.lon); row.tilt_deg = n(site.tilt); row.azimuth_deg = n(site.azimuth);
+      if (site.withAc) row.ac_kw = n(site.acKw) && n(site.acKw) > 0 ? n(site.acKw) : null;
     }
     if (orgId) row.organization_id = orgId;
     return row;
@@ -1143,14 +1181,20 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
 
     // 2) cleanings: user-entered, plus detected upward jumps
     const NJ = J.filter((e) => !e.x.outage);
+    // day-to-day noise of this site's data (robust): jumps and trends must stand out from it
+    const diffs = []; for (let k = 1; k < NJ.length; k++) diffs.push(NJ[k].x.pi - NJ[k - 1].x.pi);
+    const md = median(diffs);
+    const noise = diffs.length > 5 ? (1.4826 * median(diffs.map((v) => Math.abs(v - md)))) / Math.SQRT2 : 0.02;
+    const jumpThr = Math.max(o.cleanJump, 2.0 * noise); // multi-day step must clear 2x the site's daily noise
+    const dayThr = Math.max(0.01, 1.0 * noise);
     const cleanings = [];
     const userClean = (site.cleanings || []).filter((d) => d >= start && d <= end).sort();
     userClean.forEach((d) => cleanings.push({ date: d, source: "entered" }));
     for (let k = 5; k < NJ.length - 2; k++) {
       const before = median(NJ.slice(k - 5, k).map((e) => e.x.pi));
-      const after = median(NJ.slice(k, k + 3).map((e) => e.x.pi));
+      const after = median(NJ.slice(k, k + 5).map((e) => e.x.pi));
       const prevDay = NJ[k - 1].x.pi;
-      if (after - before >= o.cleanJump && NJ[k].x.pi - prevDay >= o.cleanJump && after > before) {
+      if (after - before >= jumpThr && NJ[k].x.pi - prevDay >= dayThr && after > before) {
         const d = NJ[k].x.date;
         const near = cleanings.some((c) => Math.abs(daysBetween(c.date, d)) <= 3);
         if (!near) cleanings.push({ date: d, source: "detected" });
@@ -1190,10 +1234,14 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       if (pts.length < 10) continue;
       const xs = pts.map((e) => daysBetween(start, e.x.date)), ys = pts.map((e) => e.x.pi);
       const f = linfit(xs, ys); if (!f) continue;
-      segments.push({ from: pts[0].x.date, to: pts[pts.length - 1].x.date, slope: f.slope, intercept: f.intercept, n: pts.length,
+      const mx = xs.reduce((a, b) => a + b, 0) / xs.length;
+      const sxx = xs.reduce((a, v) => a + (v - mx) ** 2, 0);
+      const resid = ys.map((y, i) => y - (f.intercept + f.slope * xs[i]));
+      const se = Math.sqrt(resid.reduce((a, r) => a + r * r, 0) / Math.max(1, ys.length - 2) / sxx);
+      segments.push({ se, significant: f.slope < 0 && Math.abs(f.slope) >= 3 * se, from: pts[0].x.date, to: pts[pts.length - 1].x.date, slope: f.slope, intercept: f.intercept, n: pts.length,
         startLevel: f.intercept + f.slope * xs[0], endLevel: f.intercept + f.slope * xs[xs.length - 1] });
     }
-    const soilingSegs = segments.filter((g) => g.slope < -0.0005);
+    const soilingSegs = segments.filter((g) => g.slope < -0.0005 && g.significant);
     const rate = soilingSegs.length ? median(soilingSegs.map((g) => -g.slope)) : 0; // fraction per day
     const lastSeg = segments[segments.length - 1] || null;
     const currentLevel = lastSeg ? lastSeg.endLevel : null;
@@ -1208,6 +1256,8 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       c.gain = c.after != null && c.before != null ? c.after - c.before : null;
       c.shortfall = c.after != null ? ref - c.after : null;
       c.incomplete = c.shortfall != null && c.shortfall >= o.cleanShortfall;
+      c.rainMm = days.filter((x) => x.date >= addDays(c.date, -2) && x.date <= c.date).reduce((s2, x) => s2 + (x.rain || 0), 0);
+      c.label = c.source === "entered" ? "cleaning" : c.rainMm >= 2 ? "likely rain wash" : "possible cleaning or recovery event";
     });
 
     // 6) weather-explained low days: actual well below typical, but PI normal
@@ -1249,7 +1299,7 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       if (hit) return addDays(monthEnd(hit.month), 1);
       return null;
     }
-    return { start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
+    return { noise, jumpThreshold: jumpThr, start, end, days, scale, ref, outages, drops, cleanings, segments, soiling: rec, weatherLow, totalLost, judgedDays,
       missingDays: days.filter((x) => x.missing).length, noWeatherDays: days.filter((x) => x.noWeather).length, avgExpected, price,
       monthly: monthList, findings: (FIND = buildFindings()), verdict: verdict() };
 
@@ -1269,28 +1319,41 @@ window.SOLAROPS_CONFIG = {"url":"https://rpqftwjuzttbjjscnjcv.supabase.co","publ
       const money = (kwh) => (price ? kwh * price : null);
       outages.forEach((e) => f.push({ sev: e.ongoing ? 3 : 2, kind: "outage", title: "Possible outage", when: e.start, end: e.end, ongoing: e.ongoing,
         text: `Output was ${e.days === 1 ? "near zero on" : `near zero for ${e.days} days from`} ${e.start}${e.days > 1 ? ` to ${e.end}` : ""} while the weather was good enough to produce.`,
-        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: "Check inverter alarms and AC breakers first. If the inverter is fine, check the meter and communications link." }));
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: "Check inverter alarms and AC breakers first. If the inverter is fine, check the meter and communications link.",
+        evidence: `Production stayed at or below ${Math.round(o.outageMax * 100)}% of the weather-based expected output on ${e.days} day${e.days === 1 ? "" : "s"} with enough sun to judge.`,
+        alternatives: "a meter or communications fault reporting zero while the site produces, a grid outage, or a planned shutdown." }));
       drops.forEach((e) => f.push({ sev: e.ongoing ? 3 : 1, kind: "drop", title: e.ongoing ? "Sudden drop, still not recovered" : "Sudden drop (recovered)", when: e.start, end: e.end, ongoing: e.ongoing,
-        text: `Performance fell from ${Math.round(e.before * 100)}% to ${Math.round(e.level * 100)}% of normal on ${e.start}${e.ongoing ? " and has not come back" : `, back to normal after ${e.end}`}. A sudden step like this points to equipment (a string, fuse, or inverter MPPT), not dust.`,
-        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: e.ongoing ? "Compare strings or inverters on the site to find which one dropped, then inspect fuses, connectors and modules on it." : "Recovered. Note the cause in the maintenance log." }));
+        text: `Performance fell from ${Math.round(e.before * 100)}% to ${Math.round(e.level * 100)}% of normal on ${e.start}${e.ongoing ? " and has not come back" : `, back to normal after ${e.end}`}. A sudden step like this is more typical of equipment (a string, fuse or inverter input) than of dust, which builds up gradually.`,
+        lostKwh: e.lostKwh, lost: money(e.lostKwh), action: e.ongoing ? "Compare strings or inverters on the site to find which one dropped, then inspect fuses, connectors and modules on it." : "Recovered. Note the cause in the maintenance log.",
+        evidence: `Median performance over the 10 judged days before ${e.start} was ${Math.round(e.before * 100)}%; from ${e.start} it was ${Math.round(e.level * 100)}%, with the first 3 days all clearly lower.`,
+        alternatives: "new shading, a meter or monitoring change, or curtailment by the grid operator." }));
       cleanings.forEach((c, ci) => {
         if (!c.incomplete) return;
         const next = cleanings.slice(ci + 1).find((n) => n.after != null);
-        const what = c.source === "entered" ? "cleaning" : "jump in output (likely cleaning or rain)";
+        const what = c.source === "entered" ? "cleaning" : c.label;
         if (next && !next.incomplete) {
           const lostKwh = days.filter((x) => x.date >= c.date && x.date < next.date && x.judged).reduce((s, x) => s + Math.min(x.lost, c.shortfall * x.expected), 0);
-          f.push({ sev: 1, kind: "cleaning", title: "Past cleaning did not fully recover output", when: c.date, end: next.date,
-            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. The next cleaning on ${next.date} fixed it.`,
+          f.push({ sev: 1, kind: "cleaning", title: c.source === "entered" ? "Output did not fully recover after a past cleaning" : "Output did not fully recover after a past recovery event", when: c.date, end: next.date,
+            text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. The next ${next.label} on ${next.date} brought it back.`,
+            evidence: `The 3 judged days after ${c.date} had a median of ${Math.round(c.after * 100)}% of the clean level (the site's best performance), compared with ${c.before == null ? "n/a" : Math.round(c.before * 100) + "%"} just before.`,
+            alternatives: "residue or edge dust left behind, a fault that started around the same time, or new shading.",
             lostKwh, lost: money(lostKwh), action: "Resolved. Worth asking what was different about that cleaning (method, water, time of day)." });
         } else {
-          f.push({ sev: 2, kind: "cleaning", title: "Last cleaning did not fully recover output", when: c.date, ongoing: true,
+          f.push({ sev: 2, kind: "cleaning", title: c.source === "entered" ? "Output did not fully recover after the last cleaning" : "Output did not fully recover after the last recovery event", when: c.date, ongoing: true,
             text: `After the ${what} on ${c.date}, the site only came back to ${Math.round(c.after * 100)}% of its clean level. About ${Math.round(c.shortfall * 100)}% is still missing.`,
+            evidence: `The 3 judged days after ${c.date} had a median of ${Math.round(c.after * 100)}% of the clean level (the site's best performance), compared with ${c.before == null ? "n/a" : Math.round(c.before * 100) + "%"} just before.`,
+            alternatives: "residue or edge dust left behind, a fault that started around the same time, or new shading.",
             lostKwh: c.shortfall * avgExpected, lostPerDay: true, lost: money(c.shortfall * avgExpected), action: "Inspect panel edges and the glass surface for leftover dust or residue. Check the cleaning method (water, timing, edges)." });
         }
       });
-      if (rec && rec.ratePctPerDay >= 0.05 && (rec.currentLossPct || 0) >= 2) f.push({ sev: rec.currentLossPct >= 5 ? 2 : 1, kind: "soiling", title: "Dust building up", when: lastSeg ? lastSeg.from : start,
-        text: `Output is falling about ${rec.ratePctPerDay.toFixed(2)}% per day between cleanings${rec.currentLossPct != null ? `, and dust has cost about ${rec.currentLossPct.toFixed(1)}% of output since the last cleaning` : ""}.${rec.intervalDays ? ` At your cleaning cost and energy price, the best interval is about every ${rec.intervalDays} days.` : ""}`,
-        lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Schedule a cleaning." : "No cleaning needed yet. Keep watching the trend." });
+      if (rec && rec.ratePctPerDay >= 0.05 && (rec.currentLossPct || 0) >= 2) {
+        const segRain = lastSeg ? days.filter((x) => x.date >= lastSeg.from && x.date <= lastSeg.to).reduce((s2, x) => s2 + (x.rain || 0), 0) : 0;
+        f.push({ sev: rec.currentLossPct >= 5 ? 2 : 1, kind: "soiling", title: "Estimated soiling-related loss", when: lastSeg ? lastSeg.from : start,
+        text: `Performance has been sliding about ${rec.ratePctPerDay.toFixed(2)}% per day between cleaning or recovery events, which is consistent with soiling${rec.currentLossPct != null ? `. Estimated loss since the last event: about ${rec.currentLossPct.toFixed(1)}%` : ""}.${rec.intervalDays ? ` At your cleaning cost and energy price, the most economical interval is about every ${rec.intervalDays} days.` : ""}`,
+        evidence: lastSeg ? `${lastSeg.n} judged days from ${lastSeg.from} to ${lastSeg.to}: performance went from ${Math.round(lastSeg.startLevel * 100)}% to ${Math.round(lastSeg.endLevel * 100)}% along a steady line, with no sudden step.${segRain >= 5 ? ` About ${Math.round(segRain)} mm of rain fell in that time.` : " No significant rain in that time."}` : null,
+        alternatives: "slowly changing shade (sun angle or vegetation), a slowly failing string, or a bias in the weather estimate. Module degradation is far slower (about 0.5% a year).",
+        lostKwh: rec.lossKwhPerDayNow, lostPerDay: true, lost: rec.lossKwhPerDayNow != null ? money(rec.lossKwhPerDayNow) : null, action: rec.currentLossPct >= 5 ? "Cleaning recommended. Check the panels first to confirm dust is the cause." : "No action yet. Keep watching the trend." });
+      }
       if (weatherLow.length) f.push({ sev: 0, kind: "weather", title: `${weatherLow.length} low days were just weather`, when: start,
         text: `${weatherLow.length} days produced well below normal, but the weather explains it. These are days a monthly comparison might have flagged or brushed off.`, action: "No action needed." });
       f.forEach((x) => {
@@ -1485,8 +1548,10 @@ const LIFECYCLE_TONE = { Active: "warn", Recovered: "good", Historical: "neutral
 const LIFECYCLE_TIP = { Active: "Still present in the latest valid data, or recovery not yet confirmed", Recovered: "Recovered: confirmed by later valid measurements", Historical: "Recovered before the selected period" };
 function LifecyclePill({ ev }) { return ev && ev.lifecycle ? <Pill tone={LIFECYCLE_TONE[ev.lifecycle]} title={LIFECYCLE_TIP[ev.lifecycle]}>{ev.lifecycle}</Pill> : null; }
 // Task closed but the data still shows the fault: maintenance state and physical state disagree.
-function faultPersists(task, ev) { return !!(task && ev && task.status === "Resolved" && ev.kind === "production" && !ev.recovered); }
-function PersistsPill() { return <Pill tone="crit" title="Work order is Resolved, but production data still shows the fault">Task resolved, fault still present</Pill>; }
+function faultPersists(task, ev) { return !!(task && ev && task.status === "Resolved" && ev.verify && ev.verify.state === "persists"); }
+const VERIFY_TONE = { verified: "good", awaiting: "info", insufficient: "warn", persists: "crit" };
+function VerifyPill({ ev }) { const v = ev && ev.verify; return v && VERIFY_TONE[v.state] ? <Pill tone={VERIFY_TONE[v.state]} title={v.detail}>{v.label}</Pill> : null; }
+function PersistsPill() { return <Pill tone="crit" title="Work order is Resolved, but production data since then is still below the threshold">Task resolved, underperformance persists</Pill>; }
 function Icon({ name }) {
   const p = { grid: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z", site: "M3 11l9-8 9 8M5 10v10h14V10", wrench: "M14.7 6.3a4 4 0 0 0 5 5L13 18a3 3 0 0 1-4.2 0l-1-1a3 3 0 0 1 0-4.2zM3 21l4-4", sun: "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z" }[name];
   return <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={p} /></svg>;
@@ -1523,7 +1588,8 @@ const FACINGS = [[0, "South"], [-45, "South-east"], [45, "South-west"], [-90, "E
 const hasLoc = (s) => s && s.lat != null && s.lon != null && Number.isFinite(s.lat) && Number.isFinite(s.lon);
 
 async function fetchSiteWeather(s, start, end) {
-  const key = WX_KEY + [s.lat, s.lon, s.tilt ?? 10, s.azimuth ?? 0, start, end].join("|");
+  const acRatio = s.acRatio > 0 ? Math.round(s.acRatio * 1e4) / 1e4 : null;
+  const key = WX_KEY + [s.lat, s.lon, s.tilt ?? 10, s.azimuth ?? 0, acRatio || "", start, end].join("|");
   const cached = load(key, null);
   const fresh = cached && (end < C.addDays(todayISO(), -6) || Date.now() - cached.t < 6 * 3600e3);
   if (fresh) return cached.d;
@@ -1531,7 +1597,7 @@ async function fetchSiteWeather(s, start, end) {
   const res = await Promise.all(urls.map((u) => fetch(u).then((r) => (r.ok ? r.json() : null)).catch(() => null)));
   const good = res.filter(Boolean);
   if (!good.length) throw new Error("weather service unreachable");
-  const perKwp = SC.expectedFromWeather(SC.mergeHourly(good), { kwp: 1 });
+  const perKwp = SC.expectedFromWeather(SC.mergeHourly(good), { kwp: 1, acKw: acRatio });
   const d = {};
   Object.keys(perKwp).forEach((k) => { if (k >= start && k <= end) { const w = perKwp[k]; d[k] = [Math.round(w.expected * 1e4) / 1e4, Math.round(w.poa * 1e3) / 1e3, w.tmax == null ? null : Math.round(w.tmax * 10) / 10, Math.round((w.rain || 0) * 10) / 10]; } });
   if (!Object.keys(d).length) throw new Error("no weather returned for these dates");
@@ -1546,7 +1612,7 @@ function useWeather(sites, records) {
     let start = ds[0]; const end = ds[ds.length - 1];
     if (C.daysBetween(start, end) > 400) start = C.addDays(end, -400);
     if (start < "2022-01-01") start = "2022-01-01";
-    return end < start ? null : { id: s.id, lat: s.lat, lon: s.lon, tilt: s.tilt, azimuth: s.azimuth, start, end };
+    return end < start ? null : { id: s.id, lat: s.lat, lon: s.lon, tilt: s.tilt, azimuth: s.azimuth, acRatio: s.acKw > 0 && s.capacityKwp > 0 ? s.acKw / s.capacityKwp : null, start, end };
   }).filter(Boolean), [sites, records]);
   const sig = JSON.stringify(ranges);
   const [state, setState] = useState({});
@@ -1697,21 +1763,24 @@ function DustCard({ site, records, wx, energyValue }) {
   const dust = R2.soiling;
   return (
     <div className="card">
-      <div className="card-head"><h3>Dust, cleaning and weather</h3><span className="small faint">from real weather</span></div>
+      <div className="card-head"><h3>Soiling, cleaning and weather</h3><span className="small faint">estimates from production + weather</span></div>
       <div className="dust-stats">
-        <div><div className="eyebrow">Dust build-up</div><div className="v">{dust && dust.ratePctPerDay >= 0.05 ? dust.ratePctPerDay.toFixed(2) + "% / day" : "None seen"}</div></div>
-        <div><div className="eyebrow">Lost to dust now</div><div className="v">{dust && dust.currentLossPct != null && dust.ratePctPerDay >= 0.05 ? dust.currentLossPct.toFixed(1) + "%" : "–"}</div></div>
-        <div><div className="eyebrow">Cleanings spotted</div><div className="v">{R2.cleanings.length}</div></div>
+        <div><div className="eyebrow">Estimated soiling rate</div><div className="v">{dust && dust.ratePctPerDay >= 0.05 ? dust.ratePctPerDay.toFixed(2) + "% / day" : "None seen"}</div></div>
+        <div><div className="eyebrow">Estimated soiling loss now</div><div className="v">{dust && dust.currentLossPct != null && dust.ratePctPerDay >= 0.05 ? dust.currentLossPct.toFixed(1) + "%" : "–"}</div></div>
+        <div><div className="eyebrow">Possible cleaning or recovery events</div><div className="v">{R2.cleanings.length}</div></div>
         <div><div className="eyebrow">Low days explained by weather</div><div className="v">{R2.weatherLow.length}</div></div>
       </div>
-      {items.length === 0 && <div className="empty">No dust build-up or cleaning problems found.</div>}
+      {items.length === 0 && <div className="empty">No soiling trend or cleaning problems found.</div>}
       <div className="attn">
         {items.map((f, k) => (
           <div className="attn-item" key={k} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
-            <div><div className="title">{f.title}</div><div className="small muted" style={{ marginTop: 2 }}>{f.text}</div><div className="small" style={{ marginTop: 4 }}><strong>Do this:</strong> {f.action}</div></div>
+            <div><div className="title">{f.title}</div><div className="small muted" style={{ marginTop: 2 }}>{f.text}</div>{f.evidence && <div className="small faint" style={{ marginTop: 4 }}><strong>Evidence:</strong> {f.evidence}</div>}{f.alternatives && <div className="small faint" style={{ marginTop: 2 }}><strong>Other possible causes:</strong> {f.alternatives}</div>}<div className="small" style={{ marginTop: 4 }}><strong>Suggested next step:</strong> {f.action}</div></div>
             {f.lostKwh != null && f.lostKwh > 0 && <div className="money">{C.money(f.lostKwh * energyValue)}{f.lostPerDay ? <span className="small faint"> /day</span> : ""}</div>}
           </div>))}
       </div>
+      <details style={{ marginTop: 10 }}><summary className="small muted">How these are calculated</summary>
+        <p className="small muted" style={{ marginTop: 6 }}>Each day's production is divided by the weather-based expected output, which removes the effect of clouds and heat. Days too cloudy to judge (under 1 kWh per kWp expected) and outage days are left out. Between cleaning or recovery events, a straight line is fitted through the remaining days: a steady downward slope is reported as an estimated soiling rate. A jump of 3 points or more is reported as a possible cleaning or recovery event (rain, a cleaning, or a fault clearing); if rain fell in the two days before, it is labelled as likely rain. Production data alone cannot prove dust is the cause: slow shading changes, a slowly failing string or degradation look similar, so a site visit confirms it.</p>
+      </details>
     </div>
   );
 }
@@ -1735,6 +1804,7 @@ function LocationFields({ form, setForm }) {
         </div>
         <label className="field">Panel tilt (degrees, flat roof is about 5 to 10)<input type="number" step="1" min="0" max="90" value={form.tilt} onChange={set("tilt")} /></label>
         <label className="field">Panels face<select value={form.azimuth} onChange={set("azimuth")}>{FACINGS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+        <label className="field">Inverter AC capacity, kW (optional)<input type="number" step="0.1" min="0" value={form.acKw || ""} onChange={set("acKw")} placeholder="total of all inverters" /><span className="small faint">Leave blank if unsure. If the panels' kWp is higher than this, SolarOps allows for normal clipping on very sunny days instead of flagging it.</span></label>
       </div>
     </div>
   );
@@ -1945,7 +2015,7 @@ function SiteView({ R, siteId, tasks, go, openCreate, openTask, reopenTask, reco
       <div className="kpis">
         <Kpi label="EPI" value={pct(m.epi)} sub="actual / expected, valid days" tone={m.epi != null && m.epi < 85 ? "crit" : ""} />
         <Kpi label="Actual" value={num(m.actualKwh) + " kWh"} sub={`${m.validDays} valid days`} />
-        <Kpi label="Expected" value={num(m.expectedKwh) + " kWh"} sub={wx && wx[siteId] && wx[siteId].status === "ok" ? "from real weather" : "supplied baseline"} />
+        <Kpi label="Expected" value={num(m.expectedKwh) + " kWh"} sub={ps.baselineKind && ps.baselineKind.startsWith("weather") ? "estimated from real weather" : ps.baselineKind === "synthetic" ? "synthetic demo baseline" : "supplied baseline"} />
         <Kpi label="Shortfall" value={num(m.shortfallKwh) + " kWh"} sub="Σ max(0, expected − actual)" />
         <Kpi label="Est. value" value={C.money(m.shortfallValue)} sub={`at $${m.energyValue.toFixed(2)}/kWh${site.energyValue != null ? " (site rate)" : ""}, estimate`} tone={m.shortfallValue > 100 ? "warn" : ""} />
         <Kpi label="Coverage" value={pct(m.coverage)} sub={`${m.validDays}/${m.eligibleDays} days, ${m.missingActual + m.missingBaseline + m.noRecord} missing`} tone={m.coverage != null && m.coverage < 100 ? "warn" : ""} />
@@ -1979,8 +2049,8 @@ function SiteView({ R, siteId, tasks, go, openCreate, openTask, reopenTask, reco
                 return (
                   <div className="attn-item" key={e.id} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
                     <div>
-                      <div className="title"><Pill tone={TONE_BY_RULE[e.rule]}>{e.rule.replace(/_/g, " ")}</Pill> <LifecyclePill ev={e} /> {t && <Pill tone={TASK_TONE[t.status]}>{t.id} · {t.status}</Pill>} {faultPersists(t, e) && <PersistsPill />}</div>
-                      <div className="meta"><span>{C.fmtDate(e.start)} to {C.fmtDate(e.end)}{e.ongoing ? " (ongoing)" : ""}</span>{e.recoveredOn && <span>recovered {C.fmtDate(e.recoveredOn)}</span>}<span>{e.periodDays} day{e.periodDays === 1 ? "" : "s"} in window</span>{e.kind === "production" && <span>EPI {pct(e.periodEpi)}</span>}{e.kind === "data" && <span>{e.missingActual} missing readings</span>}</div>
+                      <div className="title"><Pill tone={TONE_BY_RULE[e.rule]}>{e.rule.replace(/_/g, " ")}</Pill> <LifecyclePill ev={e} /> {t && <Pill tone={TASK_TONE[t.status]}>{t.id} · {t.status}</Pill>} {t && t.status === "Resolved" && <VerifyPill ev={e} />}</div>
+                      <div className="meta"><span>{C.fmtDate(e.start)} to {C.fmtDate(e.end)}{e.ongoing ? " (ongoing)" : ""}</span>{e.recoveredOn && <span>recovered {C.fmtDate(e.recoveredOn)}</span>}<span>{e.periodDays < e.days ? `${e.periodDays} of ${e.days} days in window` : `${e.periodDays} day${e.periodDays === 1 ? "" : "s"}`}</span>{e.kind === "production" && <span>EPI {pct(e.periodEpi)}</span>}{e.kind === "data" && <span>{e.missingActual} missing readings</span>}</div>
                     </div>
                     <div style={{ display: "grid", gap: 6, justifyItems: "end" }}>
                       {e.kind === "production" ? <div className="money">{C.money(e.periodValue)}</div> : <div className="faint small">no loss estimated</div>}
@@ -1999,7 +2069,7 @@ function SiteView({ R, siteId, tasks, go, openCreate, openTask, reopenTask, reco
                     return (
                       <div className="attn-item" key={e.id} style={{ gridTemplateColumns: "minmax(0,1fr) auto" }}>
                         <div>
-                          <div className="title"><Pill tone={TONE_BY_RULE[e.rule]}>{e.rule.replace(/_/g, " ")}</Pill> <LifecyclePill ev={e} /> {t && <Pill tone={TASK_TONE[t.status]}>{t.id} · {t.status}</Pill>}</div>
+                          <div className="title"><Pill tone={TONE_BY_RULE[e.rule]}>{e.rule.replace(/_/g, " ")}</Pill> <LifecyclePill ev={e} /> {t && <Pill tone={TASK_TONE[t.status]}>{t.id} · {t.status}</Pill>} {t && t.status === "Resolved" && <VerifyPill ev={e} />}</div>
                           <div className="meta"><span>{C.fmtDate(e.start)} to {C.fmtDate(e.end)}</span><span>recovered {C.fmtDate(e.recoveredOn)}</span>{e.kind === "production" && <span>EPI {pct(e.epi)}, {num(e.shortfallKwh)} kWh short</span>}</div>
                         </div>
                         {t && <button className="btn sm" onClick={() => openTask(t.id)}>View</button>}
@@ -2125,7 +2195,7 @@ function CreateDialog({ R, tasks, siteId: initialSite, anomalyId: initialAnomaly
   const ev = options.find((e) => e.id === anomalyId) || null;
   const build = (ev) => {
     if (!ev) return { title: `Manual check at ${ps.site.name}`, description: "", priority: "Medium" };
-    const ins = C.buildInsight({ site: ps.site, metrics: ps.metrics, event: ev, status: ps.status, settings: R.settings });
+    const ins = C.buildInsight({ site: ps.site, baselineKind: ps.baselineKind, metrics: ps.metrics, event: ev, status: ps.status, settings: R.settings });
     return { title: `${ev.label.split(",")[0]} at ${ps.site.name}`, description: `${ins.observation}\n\n${ins.evidence}`, priority: C.defaultPriority(ev) };
   };
   const [form, setForm] = useState(() => Object.assign({ assignee: team[0], estimatedCost: "", note: "" }, build(ev)));
@@ -2183,7 +2253,7 @@ function TaskDrawer({ task, R, onClose, onUpdate, onDelete, go }) {
           ? <button className="btn sm" onClick={() => onUpdate(task.id, { status: "Open", resolvedAt: null })}>Reopen</button>
           : <button className="btn sm primary" onClick={() => onUpdate(task.id, { status: "Resolved", resolvedAt: todayISO() })}>Mark resolved</button>}
       </div>
-      {faultPersists(task, ev) && <div className="callout crit small"><strong>Fault still present.</strong> This task is Resolved, but production data still shows the anomaly. Reopen it to continue the investigation.</div>}
+      {task.status === "Resolved" && ev && ev.verify && VERIFY_TONE[ev.verify.state] && <div className={"callout small " + VERIFY_TONE[ev.verify.state]}><strong>{ev.verify.label}.</strong> {ev.verify.detail}{ev.verify.state === "persists" ? " Reopen the task to continue the investigation. The repair history stays on record." : ""}</div>}
       {ev && ev.kind === "production" && <div className={"callout small " + (ev.recovered ? "good" : "warn")}><strong>Linked anomaly ({ev.lifecycle}): </strong>{ev.label}. {C.fmtDate(ev.start)} to {C.fmtDate(ev.end)}{ev.ongoing ? " (ongoing)" : ""}, EPI {pct(ev.epi)}, {num(ev.shortfallKwh)} kWh shortfall over the whole event. {ev.recovered ? `Recovery confirmed by production data on ${C.fmtDate(ev.recoveredOn)}.` : `Task status does not change the anomaly. It leaves the ranked queue only when ${C.RULES.RECOVERY_MIN_DAYS} valid days at or above ${C.RULES.UNDERPERF_EPI * 100}% of expected confirm recovery.`}</div>}
       {ev && ev.kind === "data" && <div className="callout info small"><strong>Linked data gap: </strong>{C.fmtDate(ev.start)} to {C.fmtDate(ev.end)}, {ev.missingActual} missing readings.</div>}
       <div className="fields">
@@ -2319,18 +2389,19 @@ function SettingsDialog({ store, onClose, toast, initialTab }) {
 }
 
 function SitesPanel({ store, canManage, toast }) {
-  const blank = { uuid: null, code: "", name: "", type: "", city: "", state: "FL", capacityKwp: "", inverter: "", commissioned: "", energyValue: "", lat: "", lon: "", tilt: "10", azimuth: "0" };
+  const blank = { uuid: null, code: "", name: "", type: "", city: "", state: "FL", capacityKwp: "", inverter: "", commissioned: "", energyValue: "", lat: "", lon: "", tilt: "10", azimuth: "0", acKw: "" };
   const locOk = store.sites.length ? store.sites.some((s) => s.locationSupported) : true;
   const [form, setForm] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (k) => (e) => setForm((f) => Object.assign({}, f, { [k]: e.target.value }));
   const edit = (s) => setForm({ uuid: s.uuid, code: s.id, name: s.name, type: s.type, city: s.city, state: s.state, capacityKwp: String(s.capacityKwp), inverter: s.inverter, commissioned: s.commissioned, energyValue: s.energyValue == null ? "" : String(s.energyValue),
-    lat: s.lat == null ? "" : String(s.lat), lon: s.lon == null ? "" : String(s.lon), tilt: s.tilt == null ? "10" : String(s.tilt), azimuth: s.azimuth == null ? "0" : String(s.azimuth) });
+    lat: s.lat == null ? "" : String(s.lat), lon: s.lon == null ? "" : String(s.lon), tilt: s.tilt == null ? "10" : String(s.tilt), azimuth: s.azimuth == null ? "0" : String(s.azimuth), acKw: s.acKw == null ? "" : String(s.acKw) });
   const submit = async (e) => {
     e.preventDefault();
     setBusy(true);
     if (locOk && (form.lat === "") !== (form.lon === "")) { setBusy(false); toast("Enter both latitude and longitude, or pick a city."); return; }
-    try { await store.saveSite(Object.assign({}, form, { withLocation: locOk })); toast(`${form.code.toUpperCase()} saved.${locOk && form.lat !== "" ? " Expected output now comes from real weather." : ""}`); setForm(null); }
+    const acOk = store.sites.length ? store.sites.some((x) => x.acSupported) : true;
+    try { await store.saveSite(Object.assign({}, form, { withLocation: locOk, withAc: locOk && acOk })); toast(`${form.code.toUpperCase()} saved.${locOk && form.lat !== "" ? " Expected output now comes from real weather." : ""}`); setForm(null); }
     catch (err) { toast("Could not save site: " + err.message); }
     finally { setBusy(false); }
   };
@@ -2577,7 +2648,7 @@ function Workspace({ store, toast, toasts, header }) {
   const sitesOrdered = Object.values(R.perSite).sort((a, b) => (a.rank || 99) - (b.rank || 99) || a.site.id.localeCompare(b.site.id));
   const currentTask = modal && modal.type === "task" ? tasks.find((t) => t.id === modal.id) : null;
   const cloud = store.mode === "cloud";
-  const badge = !cloud ? { text: "Demo mode: synthetic data", tip: "All sites, production figures and the baseline are synthetic. Imported CSV rows are the only non-synthetic data." }
+  const badge = !cloud ? { text: "Demo mode: synthetic data", tip: "Sites and production figures are synthetic. Expected output is estimated from real weather at each demo site's location. Imported CSV rows are the only non-synthetic production data." }
     : store.org.is_demo ? { text: "Demo organization: synthetic data (mock connector)", tip: "This organization is flagged as a demo. The database only accepts synthetic or mock data here and never mixes it with customer organizations." }
     : null;
   const noSites = store.sites.length === 0;
