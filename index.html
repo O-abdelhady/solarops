@@ -1640,17 +1640,18 @@ function applyWeather(sites, records, wx) {
     const recs = bySite[id];
     if (!site || !w || w.status !== "ok" || !w.days) { recs.forEach((r) => out.push(r)); info[id] = { weather: false, status: hasLoc(site) ? (w ? w.status : "loading") : "no-location" }; return; }
     const cap = site.capacityKwp;
-    const synthetic = recs.some((r) => SYNTH_SOURCES.includes(r.dataSource));
+    const isSynth = (r) => SYNTH_SOURCES.includes(r.dataSource);
+    const synthetic = recs.some(isSynth);
     let scale = 1;
-    if (!synthetic) {
-      const ratios = recs.map((r) => { const d = w.days[r.date]; return d && r.actualKwh != null && d[0] >= 1 ? r.actualKwh / (d[0] * cap) : null; }).filter((v) => v != null && v > 0.1);
+    {
+      const ratios = recs.filter((r) => !isSynth(r)).map((r) => { const d = w.days[r.date]; return d && r.actualKwh != null && d[0] >= 1 ? r.actualKwh / (d[0] * cap) : null; }).filter((v) => v != null && v > 0.1);
       if (ratios.length >= 10) scale = SC.quantile(ratios, 0.9);
     }
     recs.forEach((r) => {
       const d = w.days[r.date];
       if (!d) { out.push(r); return; }
       const raw = d[0] * cap;
-      if (synthetic) {
+      if (isSynth(r)) {
         if (r.expectedKwh == null) { out.push(r); return; }
         const ratio = r.actualKwh == null || !(r.expectedKwh > 0) ? null : r.actualKwh / r.expectedKwh;
         out.push(Object.assign({}, r, { expectedKwh: C.round(raw, 1), actualKwh: ratio == null ? r.actualKwh : C.round(raw * ratio, 1), baselineSource: "weather" }));
@@ -2284,20 +2285,69 @@ function TaskDrawer({ task, R, onClose, onUpdate, onDelete, go }) {
 }
 
 // ---------------------------------------------------------------- CSV import dialog
-function ImportDialog({ records, imports, siteIds, sample, cloud, onClose, onImport, onClearImports, toast }) {
+// ---------- portal exports (Huawei FusionSolar, Solis, SolarEdge, SMA ...): one site per file, columns guessed
+function loadXLSX() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((res, rej) => { const el = document.createElement("script"); el.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; el.onload = () => res(window.XLSX); el.onerror = () => rej(new Error("Couldn't load the Excel reader. Save the file as CSV and try again.")); document.head.appendChild(el); });
+}
+function isSolarOpsFormat(rows) {
+  const h = (rows[0] || []).map((c) => String(c).trim().toLowerCase());
+  return h.includes("date") && h.includes("site_id") && h.includes("actual_kwh");
+}
+function portalResult(portal, siteId, existingRecords) {
+  const { rows, cols, order } = portal;
+  if (!siteId) return { ok: false, errors: ["Choose which site this file is for."], warnings: [], records: [] };
+  const r = SC.rowsToRecords(rows, cols, order);
+  const errors = [], warnings = [];
+  const today = todayISO();
+  let future = 0;
+  const records = [];
+  r.records.forEach((x) => {
+    if (x.date > today) { future++; return; }
+    if (x.actual != null && x.actual < 0) { errors.push(`${x.date}: energy is negative (${x.actual}).`); return; }
+    records.push({ siteId, date: x.date, actualKwh: x.actual, expectedKwh: null, quality: x.actual == null ? "missing_actual" : "missing_baseline", dataSource: "csv_import", baselineSource: "none", inverterId: null, alarmCode: null });
+  });
+  if (!records.length && !errors.length) errors.push("No dated rows found with these columns. Pick the date and energy columns below.");
+  if (r.multiPerDay) warnings.push("The file has several rows per day. They were added up into daily totals. Check this is energy (kWh) and not power (kW).");
+  if (r.factor !== 1) warnings.push(`Converted to kWh (multiplied by ${r.factor}).`);
+  if (r.skipped) warnings.push(`${r.skipped} row${r.skipped === 1 ? "" : "s"} without a date were skipped (titles, totals and blank lines).`);
+  if (future) warnings.push(`${future} future date${future === 1 ? "" : "s"} skipped.`);
+  const existing = new Set((existingRecords || []).map((e) => e.siteId + "|" + e.date));
+  const overwrites = records.filter((x) => existing.has(x.siteId + "|" + x.date)).length;
+  return { ok: errors.length === 0 && records.length > 0, errors, warnings, records, overwrites, portal: true, range: records.length ? [records[0].date, records[records.length - 1].date] : null };
+}
+
+function ImportDialog({ records, imports, sites, siteIds, sample, cloud, onClose, onImport, onClearImports, toast }) {
   const [text, setText] = useState("");
   const [result, setResult] = useState(null);
   const [policy, setPolicy] = useState("overwrite");
   const [fileName, setFileName] = useState("");
+  const [portal, setPortal] = useState(null); // { rows, cols, order, header }
+  const [portalSite, setPortalSite] = useState(siteIds.length === 1 ? siteIds[0] : "");
   const ids = siteIds;
-  const validate = (t) => { const r = C.validateImport(t, ids, records); setResult(r); return r; };
-  const onFile = (e) => {
-    const f = e.target.files && e.target.files[0]; if (!f) return;
-    setFileName(f.name);
-    const reader = new FileReader();
-    reader.onload = () => { const t = String(reader.result || ""); setText(t); validate(t); };
-    reader.readAsText(f);
+  const validate = (t) => { setPortal(null); const r = C.validateImport(t, ids, records); setResult(r); return r; };
+  const runPortal = (pp, site) => setResult(portalResult(pp, site, records));
+  const usePortalRows = (rows, name) => {
+    const cols = SC.guessColumns(rows);
+    const pp = { rows, cols, order: "dmy", header: cols.header };
+    setPortal(pp); setText(""); runPortal(pp, portalSite);
   };
+  const onFile = async (e) => {
+    const f = e.target.files && e.target.files[0]; if (!f) return;
+    setFileName(f.name); setResult(null);
+    try {
+      if (/\.xlsx?$/i.test(f.name)) {
+        const X = await loadXLSX(); const wb = X.read(await f.arrayBuffer(), { type: "array" });
+        const rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+        if (isSolarOpsFormat(rows)) { const t = rows.map((r) => r.join(",")).join("\n"); setText(t); validate(t); } else usePortalRows(rows, f.name);
+      } else {
+        const t = await f.text(); const rows = SC.splitCSV(t);
+        if (isSolarOpsFormat(rows)) { setText(t); validate(t); } else usePortalRows(rows, f.name);
+      }
+    } catch (err) { setResult({ ok: false, errors: [err.message], warnings: [], records: [] }); }
+  };
+  const setPortalField = (k, v) => { const pp = Object.assign({}, portal, k === "order" ? { order: v } : { cols: Object.assign({}, portal.cols, { [k]: +v }) }); setPortal(pp); runPortal(pp, portalSite); };
+  const siteObj = (sites || []).find((x) => x.id === portalSite);
   const confirm = () => {
     if (!result || !result.ok) return;
     const existing = new Set(records.map((r) => r.siteId + "|" + r.date));
@@ -2307,14 +2357,31 @@ function ImportDialog({ records, imports, siteIds, sample, cloud, onClose, onImp
   const preview = result ? result.records.slice(0, 15) : [];
   return (
     <Overlay onClose={onClose} wide>
-      <DialogHead title="Import production data (CSV)" sub="Required columns: date, site_id, actual_kwh, expected_kwh. Optional: inverter_id, alarm_code, data_source. One row per site per day. Leave actual_kwh blank for a missing reading (it is never treated as zero)." onClose={onClose} />
+      <DialogHead title="Import production data" sub="Drop in a daily export straight from your monitoring portal (Huawei FusionSolar, Solis, SolarEdge, SMA and others, CSV or Excel), one file per site. SolarOps finds the date and energy columns for you. Advanced: a SolarOps CSV with several sites. Required columns: date, site_id, actual_kwh, expected_kwh. Optional: inverter_id, alarm_code, data_source. One row per site per day. Leave actual_kwh blank for a missing reading (it is never treated as zero)." onClose={onClose} />
       <div className="fields two">
-        <label className="field">Upload file<input type="file" accept=".csv,text/csv,text/plain" onChange={onFile} />{fileName && <span className="small faint">{fileName}</span>}</label>
+        <label className="field">Upload file<input type="file" accept=".csv,.txt,.xlsx,.xls,text/csv,text/plain" onChange={onFile} />{fileName && <span className="small faint">{fileName}</span>}</label>
         <div className="field">Sample<div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}><button className="btn sm" onClick={() => { setText(sample); validate(sample); setFileName(""); }}>Load sample into editor</button><button className="btn sm" onClick={async () => toast((await copyText(sample)) ? "Sample CSV copied to clipboard" : "Copy blocked by browser; select the text in the editor instead")}>Copy sample CSV</button></div></div>
       </div>
       {cloud && <div className="callout info small">Rows are saved to your organization's database (source: csv_import). The server then re-runs the SolarOps analysis for the affected sites. CSV import is the backup path; connected monitoring is the primary one.</div>}
-      <label className="field">Or paste CSV text<textarea value={text} onChange={(e) => { setText(e.target.value); setResult(null); }} placeholder={"date,site_id,actual_kwh,expected_kwh\n2026-11-10,MIA-01,1842.5,1910.2"} /></label>
-      <div className="actions" style={{ justifyContent: "flex-start" }}><button className="btn" onClick={() => validate(text)} disabled={!text.trim()}>Validate</button>{imports.length > 0 && <button className="btn" onClick={onClearImports}>Remove {imports.length} previously imported row{imports.length === 1 ? "" : "s"}</button>}</div>
+      {portal && (
+        <div className="loc-box">
+          <div><strong>Portal export detected.</strong> <span className="small muted">Check these before importing.</span></div>
+          <div className="fields two">
+            <label className="field">Which site is this file for?
+              <select value={portalSite} onChange={(e) => { setPortalSite(e.target.value); runPortal(portal, e.target.value); }}>
+                <option value="">Choose a site…</option>
+                {(sites || []).map((x) => <option key={x.id} value={x.id}>{x.id} · {x.name}</option>)}
+              </select></label>
+            <label className="field">Date order<select value={portal.order} onChange={(e) => setPortalField("order", e.target.value)}><option value="dmy">Day/Month/Year</option><option value="mdy">Month/Day/Year</option></select></label>
+            <label className="field">Date column<select value={portal.cols.dateCol} onChange={(e) => setPortalField("dateCol", e.target.value)}>{portal.header.map((h, j) => <option key={j} value={j}>{h || "Column " + (j + 1)}</option>)}</select></label>
+            <label className="field">Daily energy column<select value={portal.cols.energyCol} onChange={(e) => setPortalField("energyCol", e.target.value)}>{portal.header.map((h, j) => <option key={j} value={j}>{h || "Column " + (j + 1)}</option>)}</select></label>
+          </div>
+          {result && result.range && <div className="small">Found <strong>{result.records.length} days</strong>, {C.fmtDate(result.range[0])} to {C.fmtDate(result.range[1])}.</div>}
+          {siteObj && !hasLoc(siteObj) && <div className="small" style={{ color: "var(--warn)" }}>This site has no location yet, so expected output will show as unavailable. {cloud ? "Add it in Settings, Sites, and SolarOps will use real weather." : ""}</div>}
+          {siteObj && hasLoc(siteObj) && <div className="small muted">Expected output will be worked out from real weather at {siteObj.name}.</div>}
+        </div>)}
+      {!portal && <label className="field">Or paste CSV text<textarea value={text} onChange={(e) => { setText(e.target.value); setResult(null); }} placeholder={"date,site_id,actual_kwh,expected_kwh\n2026-11-10,MIA-01,1842.5,1910.2"} /></label>}
+      <div className="actions" style={{ justifyContent: "flex-start" }}>{!portal && <button className="btn" onClick={() => validate(text)} disabled={!text.trim()}>Validate</button>}{imports.length > 0 && <button className="btn" onClick={onClearImports}>Remove {imports.length} previously imported row{imports.length === 1 ? "" : "s"}</button>}</div>
       {result && (
         <div className="stack" style={{ display: "grid", gap: 10 }}>
           {result.errors.length > 0 && <div className="callout crit"><strong>{result.errors.length} error{result.errors.length === 1 ? "" : "s"}. Nothing will be imported until these are fixed.</strong><ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>{result.errors.slice(0, 12).map((e, i) => <li key={i}>{e}</li>)}{result.errors.length > 12 && <li>and {result.errors.length - 12} more</li>}</ul></div>}
@@ -2694,7 +2761,7 @@ function Workspace({ store, toast, toasts, header }) {
         </main>
         {modal && modal.type === "create" && <CreateDialog R={R} tasks={tasks} siteId={modal.siteId} anomalyId={modal.anomalyId} onClose={close} onCreate={createTask} />}
         {currentTask && <TaskDrawer task={currentTask} R={R} onClose={close} onUpdate={store.updateTask} onDelete={deleteTask} go={go} />}
-        {modal && modal.type === "import" && <ImportDialog records={records} imports={store.imports} siteIds={store.sites.map((s) => s.id)} sample={store.sample} cloud={cloud} onClose={close} onImport={doImport} onClearImports={() => { store.clearImports(); setModal(null); toast("Imported rows removed. Demo data restored."); }} toast={toast} />}
+        {modal && modal.type === "import" && <ImportDialog records={records} imports={store.imports} sites={store.sites} siteIds={store.sites.map((s) => s.id)} sample={store.sample} cloud={cloud} onClose={close} onImport={doImport} onClearImports={() => { store.clearImports(); setModal(null); toast("Imported rows removed. Demo data restored."); }} toast={toast} />}
         {modal && modal.type === "settings" && <SettingsDialog store={store} onClose={close} toast={toast} initialTab={modal.tab} />}
         <Toasts items={toasts} />
       </div>
