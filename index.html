@@ -1745,6 +1745,7 @@ function WeatherDays({ site, records, wx, dates, energyValue, openSettings }) {
             <span className={"p " + x.st.cls}>{x.st.label}</span>
           </button>))}
       </div>
+      <div className="small faint" style={{ marginTop: 8 }}>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0).</div>
     </div>
   );
 }
@@ -2680,7 +2681,7 @@ function WeatherBanner({ sites, info, wx, cloud, openSettings }) {
   const missing = sites.length - withLoc.length;
   if (loading) return <div className="wx-banner"><SkyIcon sky="partly" size={22} /><span>Getting real weather for {withLoc.length} site{withLoc.length === 1 ? "" : "s"}…</span></div>;
   if (!withLoc.length) return <div className="wx-banner"><SkyIcon sky="partly" size={22} /><span><strong>Tip:</strong> add each site's location and SolarOps will judge it against the real weather, so cloudy days never look like faults.</span>{cloud && <button className="btn sm" onClick={openSettings}>Add locations</button>}</div>;
-  return <div className="wx-banner"><SkyIcon sky="sunny" size={22} /><span>Expected output comes from <strong>real weather</strong> for {on} of {sites.length} site{sites.length === 1 ? "" : "s"}.{missing ? ` ${missing} still need${missing === 1 ? "s" : ""} a location.` : ""}</span>{missing > 0 && cloud && <button className="btn sm" onClick={openSettings}>Add locations</button>}</div>;
+  return <div className="wx-banner"><SkyIcon sky="sunny" size={22} /><span>Expected output comes from <strong>real weather</strong> for {on} of {sites.length} site{sites.length === 1 ? "" : "s"}.{missing ? ` ${missing} still need${missing === 1 ? "s" : ""} a location.` : ""} <span className="muted" style={{ fontSize: "0.85em" }}>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> (CC BY 4.0).</span></span>{missing > 0 && cloud && <button className="btn sm" onClick={openSettings}>Add locations</button>}</div>;
 }
 
 // ---------------------------------------------------------------- Workspace (the v1 dashboard, store-agnostic)
